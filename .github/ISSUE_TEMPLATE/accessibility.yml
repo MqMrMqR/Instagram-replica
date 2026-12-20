@@ -1,0 +1,26 @@
+name: Accessibility barrier
+description: Report a barrier involving reading, navigation, motion or controls.
+labels: ["accessibility"]
+body:
+  - type: markdown
+    attributes:
+      value: Text is enough. Please leave out personal information and medical details.
+  - type: input
+    id: screen
+    attributes:
+      label: Screen or control
+      placeholder: Floating dock in Messages
+    validations:
+      required: true
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What were you trying to do and what got in the way?
+      description: Include steps and what you expected if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Device and relevant settings
+      description: Optional details include iOS version, VoiceOver, text size or Reduce Motion.

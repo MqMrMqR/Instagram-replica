@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask the community
+    url: https://github.com/MqMrMqR/Instagram-replica/discussions
+    about: Discuss an idea or get help running the demo.
+  - name: Report a vulnerability privately
+    url: https://github.com/MqMrMqR/Instagram-replica/security/advisories/new
+    about: Share sensitive technical details with the maintainer.

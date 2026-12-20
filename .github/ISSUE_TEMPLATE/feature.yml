@@ -1,0 +1,30 @@
+name: Feature or interaction proposal
+description: Suggest one improvement to a screen, gesture or local workflow.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: current
+    attributes:
+      label: Which task is difficult today?
+      description: Name the screen and describe what you tried.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: Proposed interaction
+      description: Describe the smallest visible improvement. Use fictional data in examples.
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: How would you test it?
+      description: Include the expected result and any edge cases.
+  - type: checkboxes
+    id: participation
+    attributes:
+      label: Interested in helping?
+      options:
+        - label: I can test a draft.
+        - label: I would like to work on this.

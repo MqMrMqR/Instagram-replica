@@ -1,0 +1,39 @@
+name: Bug report
+description: Reproduce an unexpected result in the offline demo.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use fictional data. For sensitive findings, [report privately](https://github.com/MqMrMqR/Instagram-replica/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: Device, iOS and build
+      placeholder: iPhone simulator, iOS version, release tag or commit
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include your starting screen, actions and how often this occurs.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Optional screenshot or short recording
+      description: Remove private messages, account details and notifications.
