@@ -1,13 +1,21 @@
 ## What changed?
 
-<!-- What did you notice, and how does this help? Link an issue if there is one. -->
+<!-- Describe the user-visible result and why it matters. -->
 
-## How to try it
+## Related issue
 
-<!-- Share the steps, device or simulator, and checks you ran. Mention anything you couldn't test. -->
+<!-- Use "Closes #123" for a full fix or "Refs #123" for a partial change. -->
 
-## Screenshots or recording
+## How to verify
 
-<!-- Optional for visual changes. Use demo data and hide private details. -->
+<!-- Give steps, expected results and the device or simulator and iOS version when relevant. -->
 
-<!-- AI-assisted work is welcome. Review the diff and keep signing settings, personal exports and credentials out of the PR. -->
+## Checks
+
+<!-- List the checks you ran, their results and any gaps. For UI changes, consider VoiceOver, larger text and Reduce Motion. -->
+
+## Before and after
+
+<!-- Optional. Use fictional data in screenshots or recordings. -->
+
+<!-- AI-assisted work is welcome. Review your diff for credentials, private data and signing changes. -->

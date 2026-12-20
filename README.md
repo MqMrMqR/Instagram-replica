@@ -4,13 +4,29 @@ SwiftUI · iPhone · iOS 17+ · [MIT for source code](#license)
 
 An unofficial Instagram UI clone for iPhone built with SwiftUI. Explore Reels, Stories, DMs, Notes and an offline map. Switch between local profiles, edit both sides of a chat and watch the post count update when you publish. The demo runs offline without a login, API key or server.
 
-**[Download the iPhone IPA](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Instagram-replica.ipa)** · [Release notes](https://github.com/MqMrMqR/Instagram-replica/releases/latest) · [Contribute](#contribute)
+**[Download the iPhone IPA](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Instagram-replica.ipa)** · [Release notes](https://github.com/MqMrMqR/Instagram-replica/releases/latest) · [Help wanted](#help-wanted) · [Contributors](#contributors)
 
 The IPA is unsigned. Sign it with your own Apple development credentials before installing it on an iPhone. To try it in Simulator, [run the project in Xcode](#try-it).
 
 [![15-second demo of the floating dock, Notes map, post counts and account switching](Preview/Demo.webp)](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Demo.mp4)
 
-[15-second demo](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Demo.mp4) · [iPhone tour with captions](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/iPhone-tour.mp4) · [Try a first issue](https://github.com/MqMrMqR/Instagram-replica/issues/3)
+[15-second demo](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Demo.mp4) · [iPhone tour with captions](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/iPhone-tour.mp4) · [Run in Simulator](#try-it)
+
+## Help wanted
+
+**New to SwiftUI?** Try changing just the view counts in the first nine Explore tiles. Use the bundled demo, make the numbers stable across launches and share a screenshot. [Pick this task in #14](https://github.com/MqMrMqR/Instagram-replica/issues/14).
+
+| Pick a task | What to try | Current behavior |
+| --- | --- | --- |
+| **First PR** · [#14 Demo content](https://github.com/MqMrMqR/Instagram-replica/issues/14) | Pick one screen. Shorten Story labels, vary adjacent avatars or change repeated view counts. | [Watch the sample data repeat](Preview/Explore.webp) |
+| **Intermediate** · [#11 Inbox scrolling](https://github.com/MqMrMqR/Instagram-replica/issues/11) | Collapse inactive search and keep the folder filters under the account name. | [Watch a 16-chat demo Inbox scroll](Preview/InboxScroll.webp) |
+| **Advanced** · [#10 Reel comments](https://github.com/MqMrMqR/Instagram-replica/issues/10) | Keep the current clip playing above the comments sheet and preserve its position. | [Watch comments open](Preview/ReelComments.webp) |
+
+Comment on a task to coordinate. A small draft PR is welcome. **Prefer testing?** Try [reproducing the Inbox header overlap](https://github.com/MqMrMqR/Instagram-replica/issues/8) and share your steps with demo data.
+
+[Contribution guide](CONTRIBUTING.md) · [Good first issues](https://github.com/MqMrMqR/Instagram-replica/labels/good%20first%20issue) · [All open tasks](https://github.com/MqMrMqR/Instagram-replica/issues) · [Discussions](https://github.com/MqMrMqR/Instagram-replica/discussions)
+
+## Screenshots
 
 <p align="center">
   <img src="Preview/Home.png" width="30%" alt="Home feed">
@@ -76,7 +92,7 @@ Skip this section for the offline demo, screenshots and JSON imports. The includ
 
 ## Contribute
 
-**First pull request? Welcome!** If you spot a detail that feels off, a small fix is a great place to start. [Report a bug or suggest an idea](https://github.com/MqMrMqR/Instagram-replica/issues/new) or [open a pull request](https://github.com/MqMrMqR/Instagram-replica/compare) directly.
+**First pull request? Welcome!** If you spot a detail that feels off, a small fix is a great place to start. [Report a bug or suggest an idea](https://github.com/MqMrMqR/Instagram-replica/issues/new/choose) or [open a pull request](https://github.com/MqMrMqR/Instagram-replica/compare) directly.
 
 Pick a starter task and comment on the issue so other contributors know who is working on it.
 
@@ -91,6 +107,27 @@ If this project helped you learn SwiftUI, a star makes it easier for others to f
 **AI-assisted contributions are welcome.** Feel free to use AI for code, tests, design ideas or documentation. Review the changes yourself and tell us what you tested. Keep private conversations, signing credentials and personal exports out of prompts and commits.
 
 Fork the repo, make a focused change on a branch and open a PR against `main`. Include a before-and-after screenshot for visual changes if you can. Draft PRs are welcome if you want feedback along the way.
+
+### Weekly challenges
+
+Try one interaction each week. Start any time, check the issue for existing work and share a short recording or a test result there. If a fix has landed, try to reproduce the original problem on another screen size.
+
+| Week | Challenge | How to check it |
+| --- | --- | --- |
+| 1 | [Give Explore more variety](https://github.com/MqMrMqR/Instagram-replica/issues/14) | Compare the first nine tiles before and after a relaunch. |
+| 2 | [Keep Inbox filters in reach](https://github.com/MqMrMqR/Instagram-replica/issues/11) | Scroll down, switch folders and return to the top. Watch for jumps. |
+| 3 | [Keep a Reel playing](https://github.com/MqMrMqR/Instagram-replica/issues/10) | Open comments mid-clip. Check playback, mute and pause after dismissal. |
+| 4 | [Find Map with a full Notes row](https://github.com/MqMrMqR/Instagram-replica/issues/13) | Try zero, one and six Notes on a small iPhone with VoiceOver. |
+
+## Contributors
+
+Created and maintained by [Ethan (@MqMrMqR)](https://github.com/MqMrMqR). Thank you to everyone who tests a gesture, describes a barrier, improves documentation or submits a patch.
+
+[See everyone with merged commits](https://github.com/MqMrMqR/Instagram-replica/graphs/contributors) · [Follow the work in pull requests](https://github.com/MqMrMqR/Instagram-replica/pulls)
+
+Credit testers and designers in the relevant PR with their permission. A reproduction or a clear explanation of a confusing interaction is a contribution too.
+
+[How to contribute](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Accessibility](ACCESSIBILITY.md) · [Private security reports](SECURITY.md)
 
 ## Check a clean checkout
 
