@@ -13,6 +13,9 @@ SCHEME = "InstagramLike.xcodeproj/xcshareddata/xcschemes/InstagramLike.xcscheme"
 INFO = "InstagramLike/Info.plist"
 REQUIRED = {
     PROJECT, SCHEME, INFO, ".gitignore", ".gitattributes", "LICENSE", "README.md", "PULL_REQUEST_TEMPLATE.md",
+    "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "SECURITY.md", "ACCESSIBILITY.md",
+    ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/feature.yml",
+    ".github/ISSUE_TEMPLATE/accessibility.yml", ".github/ISSUE_TEMPLATE/config.yml",
     "Scripts/profile_bridge.py", "ASSET_SOURCES.md", "Scripts/test.sh", "Scripts/check_public.py", "Scripts/package_ipa.py",
     "Tests/OfflineTests.swift", "Tests/ProfileBridgeTests.py", "InstagramLike/App/LaunchScreen.storyboard",
     "InstagramLike/Media/world.map", "InstagramLike/Media/cities.tsv",
@@ -46,7 +49,10 @@ def inspect(name, data, source):
     def flag(message):
         errors.append(f"{source} — {name} — {message}")
 
-    previews = {"Preview/Demo.webp", "Preview/Home.png", "Preview/Inbox.png", "Preview/Profile.png"}
+    previews = {
+        "Preview/Demo.webp", "Preview/Home.png", "Preview/Inbox.png", "Preview/Profile.png",
+        "Preview/Explore.webp", "Preview/InboxScroll.webp", "Preview/ReelComments.webp",
+    }
     if name not in REQUIRED and name not in previews and not (SOURCE.fullmatch(name) or ASSET.fullmatch(name)):
         flag("unexpected file for this demo")
         return
