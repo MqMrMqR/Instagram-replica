@@ -1,5 +1,17 @@
 import SwiftUI
 
+private struct ReelSnap: ScrollTargetBehavior {
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let height = context.containerSize.height
+        guard height > 0 else { return }
+        target.rect.origin.y = ReelPaging.destination(
+            start: context.originalTarget.rect.minY, projected: target.rect.minY,
+            velocity: context.velocity.dy, height: height, contentHeight: context.contentSize.height)
+        target.rect.size.height = height
+        target.anchor = .top
+    }
+}
+
 struct ReelsScreen: View {
     var isActive = true
     var headerInset: CGFloat = 0
@@ -28,7 +40,7 @@ struct ReelsScreen: View {
     @AppStorage("instagramlike.reels.autoplay") private var autoplay = true
 
     private var items: [StudioPost] {
-        if let galleryIDs { return studio.reels(in: galleryIDs) }
+        if let galleryIDs { return studio.galleryPosts(in: galleryIDs).filter { $0.type == "reel" } }
         let values = studio.posts(at: "reels")
         let owner = accounts.current.username
         return friends ? values.filter { studio.follows($0.username, owner: owner) || studio.isCloseFriend($0.username, owner: owner) } : values
@@ -53,7 +65,9 @@ struct ReelsScreen: View {
                     }.scrollTargetLayout().dockScrollSource(enabled: galleryIDs == nil)
                 }
 
-                .scrollTargetBehavior(.paging).scrollPosition(id: $reelID).scrollIndicators(.hidden)
+                .scrollTargetBehavior(ReelSnap())
+                .scrollPosition(id: $reelID, anchor: .center)
+                .scrollIndicators(.hidden)
                 .trackDock(galleryIDs == nil ? .reels : nil)
                 .onChange(of: galleryIDs == nil ? feed.reelsReset : 0) { _, _ in
                     reelID = ids.first
@@ -326,9 +340,12 @@ private struct ReelPage: View {
         GeometryReader { track in
             Rectangle().fill(.white.opacity(0.32)).frame(height: 2).overlay(alignment: .leading) {
                 Rectangle().fill(.white).frame(width: track.size.width * progress, height: 2)
-            }.frame(maxHeight: .infinity).contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { drag in
-                seek(drag.location.x / max(1, track.size.width))
-            })
+            }.frame(maxHeight: .infinity).contentShape(Rectangle())
+                .onTapGesture { point in seek(point.x / max(1, track.size.width)) }
+                .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { drag in
+                    guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
+                    seek(drag.location.x / max(1, track.size.width))
+                })
         }.frame(height: 16).accessibilityElement(children: .ignore)
             .accessibilityLabel("Reel progress").accessibilityValue("\(Int(progress * 100)) percent")
             .accessibilityAdjustableAction { direction in seek(progress + (direction == .increment ? 0.1 : -0.1)) }

@@ -100,13 +100,19 @@ private struct FirstPostArt: View {
 }
 
 struct PostGallery: View {
-    enum Presentation { case profile, reels, explore }
+    enum Presentation { case profile, reels, explore, saved }
+    private struct Selection: Identifiable {
+        let post: DemoPost
+        let ids: [Int]
+        let opensReels: Bool
+        var id: Int { post.id }
+    }
     let posts: [StudioPost]
-    var presentation: Presentation = .profile
+    var presentation: Presentation = .saved
     var pins: Set<Int> = []
     var onOpen: () -> Void = {}
     @ObservedObject private var studio = PreviewStudio.shared
-    @State private var selected: DemoPost?
+    @State private var selected: Selection?
     @Namespace private var tiles
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
@@ -114,15 +120,16 @@ struct PostGallery: View {
             ForEach(posts) { post in
                 Button {
                     onOpen()
-                    selected = studio.demo(post)
+                    selected = Selection(post: studio.demo(post), ids: posts.map(\.id),
+                                         opensReels: presentation != .profile && post.type == "reel")
                 } label: { tile(post) }.buttonStyle(.plain)
                     .previewZoomSource(post.id, in: tiles, disabled: reduceMotion)
                     .accessibilityLabel((post.type == "reel" ? "Reel by " : "Post by ") + post.username)
                     .accessibilityValue(post.caption)
             }
-        }.fullScreenCover(item: $selected) { post in
-            ExplorePostDetail(post: post, galleryReels: posts.filter { $0.type == "reel" }.map(\.id))
-                .previewZoom(from: post.id, in: tiles, disabled: reduceMotion)
+        }.fullScreenCover(item: $selected) { selection in
+            ExplorePostDetail(post: selection.post, galleryIDs: selection.ids, opensReels: selection.opensReels)
+                .previewZoom(from: selection.id, in: tiles, disabled: reduceMotion)
         }
     }
     private func tile(_ post: StudioPost) -> some View {
@@ -135,7 +142,7 @@ struct PostGallery: View {
                     if pins.contains(post.id) {
                         Image(systemName: "pin.fill").font(.system(size: 15, weight: .semibold)).rotationEffect(.degrees(40))
                     } else if post.type == "reel" {
-                        if presentation == .profile { InstagramIcon(symbol: "play.rectangle.fill", size: 17) }
+                        if presentation == .profile || presentation == .saved { InstagramIcon(symbol: "play.rectangle.fill", size: 17) }
                     } else if post.mediaIDs.count > 1 && presentation != .explore {
                         Image(systemName: "square.fill.on.square.fill").font(.system(size: 14, weight: .semibold))
                     }

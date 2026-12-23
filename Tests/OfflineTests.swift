@@ -3,6 +3,27 @@ import Foundation
 @main
 enum OfflineTests {
     static func main() throws {
+        struct Tile: Identifiable { let id: Int }
+        let tiles = [1, 7, 5, 4].map(Tile.init)
+        // A pinned reel is still a post in the main grid. Skip removed and duplicate IDs.
+        let sequence = GalleryOrder.resolve([5, 7, 6, 1, 5], from: tiles)
+        precondition(sequence.map(\.id) == [5, 7, 1])
+        precondition(GalleryOrder.resolve([], from: tiles).isEmpty)
+
+        func snap(_ start: CGFloat, _ end: CGFloat, _ velocity: CGFloat = 0,
+                  _ count: Int = 4) -> CGFloat {
+            ReelPaging.destination(start: start, projected: end, velocity: velocity,
+                                   height: 800, contentHeight: 800 * CGFloat(count))
+        }
+        precondition(snap(800, 835) == 800)
+        precondition(snap(800, 931) == 1600)
+        precondition(snap(800, 756, -520) == 0)
+        precondition(snap(0, 2310, 2540) == 800)
+        precondition(snap(2400, 3000, 800) == 2400)
+        precondition(snap(0, -150, -800) == 0)
+        precondition(snap(0, 320, 700, 1) == 0)
+        precondition(snap(0, 320, 700, 0) == 0)
+
         precondition(ProfileMetric.parse("0") == 0)
         precondition(ProfileMetric.parse("16.8k") == 16_800)
         precondition(ProfileMetric.parse("2,345") == 2_345)

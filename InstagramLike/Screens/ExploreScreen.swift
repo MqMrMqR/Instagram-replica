@@ -389,7 +389,8 @@ struct ExploreScreen: View {
 
 struct ExplorePostDetail: View {
     let post: DemoPost
-    var galleryReels: [Int] = []
+    var galleryIDs: [Int]? = nil
+    var opensReels: Bool? = nil
     @ObservedObject private var studio = PreviewStudio.shared
     @EnvironmentObject private var accounts: AccountStore
     @EnvironmentObject private var social: PreviewSocialStore
@@ -397,13 +398,13 @@ struct ExplorePostDetail: View {
     @StateObject private var router = PreviewRouter()
     @StateObject private var comments = CommentPresenter()
     var body: some View {
-        let current = studio.post(post.id).map(studio.demo) ?? post
+        let ids = galleryIDs ?? [post.id]
         NavigationStack(path: $router.path) {
             Group {
-                if studio.post(post.id)?.type == "reel" {
+                if opensReels ?? (studio.post(post.id)?.type == "reel") {
                     GeometryReader { viewport in
                         ReelsScreen(isActive: router.path.isEmpty, headerInset: viewport.safeAreaInsets.top,
-                                    galleryIDs: galleryReels.contains(post.id) ? galleryReels : [post.id],
+                                    galleryIDs: ids,
                                     initialID: post.id, onClose: { dismiss() })
                             .ignoresSafeArea(.container, edges: .vertical)
                     }
@@ -412,7 +413,7 @@ struct ExplorePostDetail: View {
                         ZStack {
                             VStack(spacing: 2) {
                                 Text("Posts").font(.system(size: 16, weight: .semibold))
-                                Text(current.username).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
+                                Text(post.username).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
                             }.padding(.horizontal, 60)
                             HStack {
                                 IconButton(symbol: "chevron.left", label: "Back to previous screen") { dismiss() }
@@ -420,7 +421,9 @@ struct ExplorePostDetail: View {
                                 IconButton(symbol: "xmark", label: "Close post") { dismiss() }
                             }
                         }.padding(.horizontal, 12).frame(height: 54)
-                        ScrollView { PostCard(post: current, isActive: router.path.isEmpty) }
+                        GalleryFeed(ids: ids, initialID: post.id,
+                                    isActive: router.path.isEmpty && comments.post == nil,
+                                    onEmpty: { dismiss() })
                     }
                 }
             }.background(Palette.background).toolbar(.hidden, for: .navigationBar)
@@ -434,5 +437,43 @@ struct ExplorePostDetail: View {
                 .accessibilityAction(.escape) { dismiss() }
         }.fullWidthComments(comments).environmentObject(comments).environmentObject(accounts).environmentObject(social).environmentObject(router)
             .foregroundStyle(.white).preferredColorScheme(.dark)
+    }
+}
+
+// Capture the grid order at presentation. Resolve the cards from the live store
+// so editing or deleting a post never brings back a stale snapshot.
+private struct GalleryFeed: View {
+    let ids: [Int]
+    let initialID: Int
+    let isActive: Bool
+    let onEmpty: () -> Void
+    @ObservedObject private var studio = PreviewStudio.shared
+    @State private var positioned = false
+
+    var body: some View {
+        let posts = studio.galleryPosts(in: ids)
+        GeometryReader { viewport in
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(posts) { item in
+                            PostCard(post: studio.demo(item), isActive: isActive)
+                                .frame(minHeight: item.id == posts.last?.id ? viewport.size.height : nil, alignment: .top)
+                                .id(item.id)
+                        }
+                    }
+                }
+                .onAppear {
+                    // Anchor once after layout. A persistent scroll binding can
+                    // retarget a neighboring row when caption heights change.
+                    guard !positioned else { return }
+                    positioned = true
+                    reader.scrollTo(initialID, anchor: .top)
+                }
+            }
+        }
+        .onChange(of: posts.isEmpty, initial: true) { _, empty in
+            if empty { onEmpty() }
+        }
     }
 }

@@ -23,7 +23,7 @@ struct RootView: View {
         // can briefly collapse when a keyboard or a pushed chat is dismissed.
         GeometryReader { root in
             PreviewRootContent(accounts: session.accounts, social: session.social,
-                               safeTopY: root.frame(in: .global).minY)
+                               safeArea: root.safeAreaInsets)
         }
     }
 }
@@ -31,7 +31,7 @@ struct RootView: View {
 private struct PreviewRootContent: View {
     @ObservedObject var accounts: AccountStore
     let social: PreviewSocialStore
-    let safeTopY: CGFloat
+    let safeArea: EdgeInsets
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: AppTab = .home
     @State private var toast: String?
@@ -43,16 +43,20 @@ private struct PreviewRootContent: View {
         NavigationStack(path: $router.path) {
             GeometryReader { window in
                 let compact = feed.isCompact(tab)
-                let keyboard = window.safeAreaInsets.bottom > 90
-                let bottom = keyboard ? CGFloat.zero : window.safeAreaInsets.bottom
-                ZStack(alignment: .bottom) {
+                let keyboard = safeArea.bottom > 90
+                let bottom = keyboard ? CGFloat.zero : safeArea.bottom
+                ZStack(alignment: .top) {
                     Palette.background.ignoresSafeArea()
                     ZStack {
                         MainTabPages(selection: $tab, atRoot: router.path.isEmpty && !feed.creating,
-                                 commentsVisible: comments.post != nil, safeTopY: safeTopY)
+                                 commentsVisible: comments.post != nil, safeArea: safeArea,
+                                 keyboardInset: keyboard ? safeArea.bottom : 0)
                         .id(accounts.current.username)
                         .transition(reduceMotion ? .identity : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
                     }.animation(reduceMotion ? nil : Motion.account, value: accounts.current.username)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .bottom) {
                     if !keyboard && !(tab == .explore && feed.searchPresented) {
                         FloatingTabBar(selection: $tab, compact: compact)
                             .padding(.bottom, (bottom > 0 ? 22 : 10) - bottom)
@@ -60,7 +64,6 @@ private struct PreviewRootContent: View {
                             .zIndex(10)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .overlay(alignment: .top) {
                     if let toast {
                         HStack(spacing: 8) {

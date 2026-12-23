@@ -231,13 +231,18 @@ private struct ManagedFileImage: View {
                 else { Palette.surface }
             }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
         }.task(id: url) {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            let loader = Task.detached(priority: .userInitiated) { [url] () -> CGImage? in
+                guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceShouldCacheImmediately: true,
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceThumbnailMaxPixelSize: 1800
-                  ] as CFDictionary) else { image = nil; return }
-            image = UIImage(cgImage: thumbnail)
+                ] as CFDictionary)
+            }
+            let thumbnail = await withTaskCancellationHandler { await loader.value } onCancel: { loader.cancel() }
+            guard !Task.isCancelled else { return }
+            image = thumbnail.map { UIImage(cgImage: $0) }
         }
     }
 }

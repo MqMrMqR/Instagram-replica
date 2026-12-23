@@ -579,10 +579,8 @@ enum StudioError: LocalizedError {
         visiblePosts.filter { $0.placements.contains(location) && (username == nil || $0.username == username) }
     }
     // Preserve the exact grid order while continuing to reflect edits and deletions.
-    func reels(in ids: [Int]) -> [StudioPost] {
-        let available = Dictionary(visiblePosts.filter { $0.type == "reel" }.map { ($0.id, $0) },
-                                   uniquingKeysWith: { existing, _ in existing })
-        return ids.compactMap { available[$0] }
+    func galleryPosts(in ids: [Int]) -> [StudioPost] {
+        GalleryOrder.resolve(ids, from: visiblePosts)
     }
     func setSearchHistory(_ entries: [String], owner: String) {
         guard state.enabled else { return }

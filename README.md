@@ -8,9 +8,9 @@ An unofficial Instagram UI clone for iPhone built with SwiftUI. Explore Reels, S
 
 The IPA is unsigned. Sign it with your own Apple development credentials before installing it on an iPhone. To try it in Simulator, [run the project in Xcode](#try-it).
 
-[![15-second demo of the floating dock, Notes map, post counts and account switching](Preview/Demo.webp)](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Demo.mp4)
+[![15-second demo of the floating dock, Notes map, post counts and account switching](Preview/Demo.webp)](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4)
 
-[15-second demo](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Demo.mp4) · [iPhone tour with captions](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/iPhone-tour.mp4) · [Run in Simulator](#try-it)
+[15-second demo](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4) · [iPhone tour with captions](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/iPhone-tour.mp4) · [Run in Simulator](#try-it)
 
 ## Help wanted
 
@@ -37,6 +37,12 @@ Comment on a task to coordinate. A small draft PR is welcome. **Prefer testing?*
 **Creator** · Search for `@_.wp1` on Instagram. The in-app profile uses a bundled photo and a static snapshot. Editing it here has no effect on the real account.
 
 On a fresh install, the creator profile shows **16.8K followers** and follows **28 fictional profiles**. Eight sample conversations and five friends’ notes are included. Mentions open a local profile. No messages are sent outside the app.
+
+## Updating on iPhone
+
+1. Open **Settings → Backup → Export Backup** in the installed app and save the file outside the app. Keep it private.
+2. Sign the new IPA with the same team and the same final bundle ID used for the installed copy. Some signing tools change the ID. Install over the existing app without deleting it.
+3. Verify your accounts, posts and chats. If installation fails or a second icon appears, keep the original app and check the signing settings. Use **Import Backup** only if necessary. Restoring replaces the destination's current data.
 
 ## Try it
 

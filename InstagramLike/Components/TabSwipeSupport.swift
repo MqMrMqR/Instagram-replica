@@ -7,29 +7,36 @@ struct MainTabPages: View {
     @Binding var selection: AppTab
     var atRoot: Bool
     var commentsVisible: Bool
-    let safeTopY: CGFloat
+    let safeArea: EdgeInsets
+    let keyboardInset: CGFloat
     var body: some View {
         GeometryReader { viewport in
-            // Convert the window's safe edge to this stationary viewport once
-            // for all pages, even if the stack already applied part of the inset.
-            let top = max(0, safeTopY - viewport.frame(in: .global).minY)
+            // Expand from the safe rectangle explicitly. Centering a pager
+            // across unequal insets shifts its origin when the keyboard moves.
+            let top = safeArea.top
+            let size = CGSize(width: viewport.size.width,
+                              height: viewport.size.height + top + safeArea.bottom)
             TabView(selection: $selection) {
-                page(viewport.size) {
+                page(size) {
                     HomeScreen(isActive: selection == .home && atRoot && !commentsVisible, headerInset: top)
                 }.tag(AppTab.home)
-                page(viewport.size) {
+                page(size) {
                     ReelsScreen(isActive: selection == .reels && atRoot, headerInset: top)
                 }.tag(AppTab.reels)
-                page(viewport.size) {
-                    MessagesScreen(isActive: selection == .messages).padding(.top, top)
+                page(size) {
+                    MessagesScreen(isActive: selection == .messages)
+                        .padding(.top, top).padding(.bottom, selection == .messages ? keyboardInset : 0)
                 }.tag(AppTab.messages)
-                page(viewport.size) { ExploreScreen(headerInset: top) }.tag(AppTab.explore)
-                page(viewport.size) { ProfileScreen().padding(.top, top) }.tag(AppTab.profile)
+                page(size) {
+                    ExploreScreen(headerInset: top)
+                        .padding(.bottom, selection == .explore ? keyboardInset : 0)
+                }.tag(AppTab.explore)
+                page(size) { ProfileScreen().padding(.top, top) }.tag(AppTab.profile)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(width: viewport.size.width, height: viewport.size.height)
+            .frame(width: size.width, height: size.height)
+            .offset(y: -top)
         }
-        .ignoresSafeArea(.container, edges: .vertical)
     }
 
     // Size all pages from the same stationary viewport. Neither the scrolling
