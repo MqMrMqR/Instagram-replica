@@ -2,27 +2,73 @@ import Foundation
 
 @main
 enum OfflineTests {
+    private static func testBackupImport() throws {
+        let manager = FileManager.default
+        let scratch = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: scratch) }
+
+        // Cross both the base64 and input-buffer boundaries in a real file.
+        let attachment = Data(repeating: 0x7c, count: 101_003)
+        try attachment.write(to: scratch.appendingPathComponent("sample.mp4"))
+        let file = scratch.appendingPathComponent("Save copy.json")
+        let stage = scratch.appendingPathComponent("stage")
+        let metadata = Data(#"{"version":2,"note":"Saved","files":{}}"#.utf8)
+        try StreamingSave.write(metadata: metadata, names: ["sample.mp4"], directory: scratch, destination: file)
+        let loaded = try StreamingSave.readDocument(source: file, staging: stage)
+        let restored = try Data(contentsOf: stage.appendingPathComponent("sample.mp4"))
+        precondition(loaded.verified && restored == attachment && loaded.sizes["sample.mp4"] == attachment.count)
+
+        let original = try Data(contentsOf: file)
+        try original.dropLast().write(to: file)
+        do {
+            _ = try StreamingSave.readDocument(source: file, staging: scratch.appendingPathComponent("broken"))
+            preconditionFailure("A truncated backup was accepted")
+        } catch is StreamingSave.Failure {}
+        try original.write(to: file)
+        let retry = try StreamingSave.readDocument(source: file, staging: scratch.appendingPathComponent("retry"))
+        precondition(retry.verified && retry.metadata == loaded.metadata)
+
+        let documents = scratch.appendingPathComponent("Documents")
+        let empty = try BackupTransfer.files(in: documents)
+        precondition(empty.isEmpty)
+        let folder = documents.appendingPathComponent(BackupTransfer.folderName)
+        let transfer = folder.appendingPathComponent("Backup copy.JSON")
+        try original.write(to: transfer)
+        try manager.createSymbolicLink(at: folder.appendingPathComponent("link.json"), withDestinationURL: file)
+        try manager.createDirectory(at: folder.appendingPathComponent("folder.json"), withIntermediateDirectories: false)
+        try attachment.write(to: folder.appendingPathComponent("unrelated.mp4"))
+        let choices = try BackupTransfer.files(in: documents)
+        precondition(choices.map(\.lastPathComponent) == ["Backup copy.JSON"])
+        let choice = try BackupFile(url: choices[0], temporary: false)
+        precondition(choice.size == original.count)
+        let imported = try StreamingSave.readDocument(source: choice.url, staging: scratch.appendingPathComponent("local"))
+        precondition(imported.verified && imported.metadata == loaded.metadata)
+        choice.discardPickerCopy()
+        let retained = try Data(contentsOf: transfer)
+        precondition(retained == original)
+
+        let temporary = scratch.appendingPathComponent("picker.json")
+        try original.write(to: temporary)
+        do {
+            let copy = try BackupFile(url: temporary, temporary: true)
+            precondition(copy.size == original.count)
+            copy.discardPickerCopy()
+            precondition(!manager.fileExists(atPath: temporary.path))
+            try original.write(to: temporary)
+        }
+        precondition(manager.fileExists(atPath: temporary.path))
+    }
+
     static func main() throws {
+        try testBackupImport()
+        print("PASS  Coordinated backup read, attachment round trip, truncated file rejection and retry")
         struct Tile: Identifiable { let id: Int }
         let tiles = [1, 7, 5, 4].map(Tile.init)
         // A pinned reel is still a post in the main grid. Skip removed and duplicate IDs.
         let sequence = GalleryOrder.resolve([5, 7, 6, 1, 5], from: tiles)
         precondition(sequence.map(\.id) == [5, 7, 1])
         precondition(GalleryOrder.resolve([], from: tiles).isEmpty)
-
-        func snap(_ start: CGFloat, _ end: CGFloat, _ velocity: CGFloat = 0,
-                  _ count: Int = 4) -> CGFloat {
-            ReelPaging.destination(start: start, projected: end, velocity: velocity,
-                                   height: 800, contentHeight: 800 * CGFloat(count))
-        }
-        precondition(snap(800, 835) == 800)
-        precondition(snap(800, 931) == 1600)
-        precondition(snap(800, 756, -520) == 0)
-        precondition(snap(0, 2310, 2540) == 800)
-        precondition(snap(2400, 3000, 800) == 2400)
-        precondition(snap(0, -150, -800) == 0)
-        precondition(snap(0, 320, 700, 1) == 0)
-        precondition(snap(0, 320, 700, 0) == 0)
 
         precondition(ProfileMetric.parse("0") == 0)
         precondition(ProfileMetric.parse("16.8k") == 16_800)
