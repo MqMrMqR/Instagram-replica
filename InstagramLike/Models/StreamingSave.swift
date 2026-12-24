@@ -99,6 +99,19 @@ enum StreamingSave {
             throw Failure.invalid("Unable to create a protected save file.")
         }
     }
+    // Ask Files to materialize cloud documents and keep the provider's
+    // readable URL valid for the entire streaming read.
+    static func readDocument(source: URL, staging: URL) throws -> ReadResult {
+        var error: NSError?
+        var result: Result<ReadResult, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &error) { url in
+            result = Result { try read(source: url, staging: staging) }
+        }
+        if let error { throw error }
+        guard let result else { throw Failure.invalid("Files could not open this backup. Try downloading it to your iPhone first.") }
+        return try result.get()
+    }
+
     static func read(source: URL, staging: URL) throws -> ReadResult {
         let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0, size <= maximumBytes else { throw Failure.invalid("Choose a save smaller than 8 GB.") }
@@ -230,4 +243,60 @@ enum StreamingSave {
             try flush(); try output.synchronize(); return (total, Data(hash.finalize()))
         }
     }
+}
+
+// Only user-supplied transfer files live in Documents. Active saves and
+// recovery archives remain in the private Application Support directory.
+enum BackupTransfer {
+    static let folderName = "Replica Imports"
+
+    static func files(in documents: URL) throws -> [URL] {
+        let folder = documents.appendingPathComponent(folderName, isDirectory: true)
+        let manager = FileManager.default
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard folder.resolvingSymlinksInPath().deletingLastPathComponent().path == documents.resolvingSymlinksInPath().path,
+              try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw StreamingSave.Failure.invalid("The transfer folder must be a local folder.")
+        }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        return try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+            .filter { url in
+                guard url.pathExtension.lowercased() == "json",
+                      let info = try? url.resourceValues(forKeys: keys) else { return false }
+                return info.isRegularFile == true && info.isSymbolicLink != true
+            }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+}
+
+final class BackupFile {
+    let url: URL
+    let size: Int64
+    private var temporary: Bool
+
+    init(url: URL, temporary: Bool) throws {
+        self.url = url
+        self.temporary = temporary
+        let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard url.isFileURL, info.isRegularFile == true, info.isSymbolicLink != true,
+              let bytes = info.fileSize, bytes > 0, bytes <= StreamingSave.maximumBytes else {
+            throw StreamingSave.Failure.invalid("Choose a nonempty JSON backup of up to 8 GB.")
+        }
+        size = Int64(bytes)
+    }
+
+    // SwiftUI can retain a previous row even after replacing it on screen.
+    // Release the picker copy explicitly, and never delete a later pick that
+    // happens to reuse the same name.
+    func discardPickerCopy() {
+        guard temporary else { return }
+        temporary = false
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.resolvingSymlinksInPath().path + "/"
+        if url.resolvingSymlinksInPath().path.hasPrefix(root) {
+            try? manager.removeItem(at: url)
+        }
+    }
+
+    deinit { discardPickerCopy() }
 }

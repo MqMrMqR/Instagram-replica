@@ -6,6 +6,7 @@ enum PreviewRoute: Hashable {
 }
 @MainActor final class PreviewRouter: ObservableObject {
     @Published var path: [PreviewRoute] = []
+    @Published var settingsPresented = false
     func open(_ route: PreviewRoute) { KeyboardDismissal.dismiss(); path.append(route) }
 }
 struct PreviewContact: Identifiable, Hashable {
