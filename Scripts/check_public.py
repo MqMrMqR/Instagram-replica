@@ -81,6 +81,11 @@ def inspect(name, data, source):
             flag("unexpected display name")
     if name == INFO:
         settings = plistlib.loads(data)
+        # The staged revision can predate the Files transfer folder.
+        if source != "index" or "UIFileSharingEnabled" in settings or "LSSupportsOpeningDocumentsInPlace" in settings:
+            if (settings.pop("UIFileSharingEnabled", None) is not True or
+                    settings.pop("LSSupportsOpeningDocumentsInPlace", None) is not True):
+                flag("review Files transfer settings")
         if settings != {"CFBundleURLTypes": [{"CFBundleURLName": "Instagram-replica local links",
                                             "CFBundleURLSchemes": ["instagramlike"]}]}:
             flag("review application configuration")
