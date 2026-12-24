@@ -1004,7 +1004,7 @@ enum StudioError: LocalizedError {
         defer { if !committed { try? FileManager.default.removeItem(at: destination) } }
 
         let result = try await Task.detached(priority: .userInitiated) {
-            try StreamingSave.read(source: url, staging: staging)
+            try StreamingSave.readDocument(source: url, staging: staging)
         }.value
         let snapshot = try JSONDecoder().decode(StudioBackup.self, from: result.metadata)
         guard snapshot.version == 1 || result.verified else {

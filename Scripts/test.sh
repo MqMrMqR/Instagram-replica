@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/instagram-like.XXXXXX")
 trap 'rm -rf "$temp_dir"' EXIT
 xcrun swiftc -parse-as-library -O \
+    InstagramLike/Models/StreamingSave.swift \
     InstagramLike/Models/FeedNavigation.swift \
     InstagramLike/Models/ProfileCounts.swift \
     InstagramLike/Models/ProfileImport.swift \

@@ -42,7 +42,19 @@ On a fresh install, the creator profile shows **16.8K followers** and follows **
 
 1. Open **Settings → Backup → Export Backup** in the installed app and save the file outside the app. Keep it private.
 2. Sign the new IPA with the same team and the same final bundle ID used for the installed copy. Some signing tools change the ID. Install over the existing app without deleting it.
-3. Verify your accounts, posts and chats. If installation fails or a second icon appears, keep the original app and check the signing settings. Use **Import Backup** only if necessary. Restoring replaces the destination's current data.
+3. Verify your accounts, posts and chats. If installation fails or a second icon appears, keep the original app and check the signing settings. Use **Import Backup** only if necessary.
+
+### Restoring a backup
+
+Open **Settings → Backup → Import Backup → Choose Backup File**. Select the exported JSON in Files. Check the filename and size before tapping **Restore Backup**. A restore replaces current data. **Cancel** leaves the current save untouched. Keep the app open until **Backup restored** appears. If the previous save was readable, **Recover Previous Save** can bring it back.
+
+If the picker stays open or returns without a file, use the device folder instead.
+
+1. Open **Import Backup** once to create **Replica Imports**.
+2. In Files, copy the JSON to **On My iPhone → Instagram → Replica Imports**. If a signing tool renamed the app, look for that name and verify the subfolder.
+3. Return to **Import Backup**, tap **Refresh Folder** if needed, select the filename in the list and confirm **Restore Backup**.
+
+The app's Documents folder is visible in Files and Finder. Only place transfer copies there. Keep your original backup private and remove the transfer copy once you verify the restore. Active saves, imported media and the recovery checkpoint stay in Application Support.
 
 ## Try it
 

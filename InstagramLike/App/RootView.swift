@@ -81,6 +81,9 @@ private struct PreviewRootContent: View {
                 RouteScreen(route: route)
             }
         }.fullWidthComments(comments)
+            // An import can change the selected username and replace the entire
+            // tab hierarchy. Keep the restore result above that boundary.
+            .sheet(isPresented: $router.settingsPresented) { InteractionSettingsSheet() }
             .modifier(CreationPresentation(presented: $feed.creating, canSwipe: tab == .home && router.path.isEmpty && comments.post == nil))
             .foregroundStyle(.white).preferredColorScheme(.dark)
             .environment(\.locale, Locale(identifier: "en_US")).environment(\.layoutDirection, .leftToRight).environmentObject(accounts).environmentObject(router).environmentObject(social).environmentObject(feed).environmentObject(comments)

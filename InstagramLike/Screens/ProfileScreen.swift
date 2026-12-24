@@ -76,8 +76,7 @@ struct ProfileScreen: View {
         }
         .accountSwitcher(isPresented: $showAccounts)
         .sheet(isPresented: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
-            if panel == "Settings" { InteractionSettingsSheet() }
-            else if panel == "Story" { NavigationStack { StudioPostEditor(post: StudioPost.draft(.story, author: profile.username), username: profile.username) } }
+            if panel == "Story" { NavigationStack { StudioPostEditor(post: StudioPost.draft(.story, author: profile.username), username: profile.username) } }
             else if panel == "Email" { ProfileContactSheet(username: profile.username, email: options.email ?? "") }
         }
     }
@@ -90,7 +89,7 @@ struct ProfileScreen: View {
                     .foregroundStyle(Color(red: 0.02, green: 0.41, blue: 0.95))
                     .frame(width: 40, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Map and notes")
-            IconButton(symbol: "line.3.horizontal", label: "Settings") { panel = "Settings" }
+            IconButton(symbol: "line.3.horizontal", label: "Settings") { router.settingsPresented = true }
         }.padding(.horizontal, 18).frame(height: 50)
     }
     private var dashboard: some View {

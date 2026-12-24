@@ -11,13 +11,11 @@ struct StudioSettingsScreen: View {
     @State private var query = ""
     @State private var openMap = false
     @State private var switching = false
-    @State private var importing = false
     @State private var exporting = false
     @State private var exportURL: URL?
     @State private var backupBusy = false
     @State private var message: String?
     @State private var reset: String?
-    @State private var pendingImport: URL?
     var body: some View {
         NavigationStack {
             Form {
@@ -43,7 +41,9 @@ struct StudioSettingsScreen: View {
                                 catch { message = error.localizedDescription }; backupBusy = false
                             }
                         }
-                        Button("Import Backup") { importing = true }
+                        NavigationLink("Import Backup") {
+                            BackupImportScreen(busy: $backupBusy)
+                        }
                         Button("Recover Previous Save") {
                             backupBusy = true
                             Task {
@@ -77,17 +77,6 @@ struct StudioSettingsScreen: View {
                 if case .failure(let error) = result { message = error.localizedDescription } else { message = "Backup exported." }
                 if let folder = exportURL?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: folder) }; exportURL = nil
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-                switch result {
-                case .failure(let error): message = error.localizedDescription
-                case .success(let url): pendingImport = url
-                }
-            }
-            .confirmationDialog("Restore This Backup?", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }), titleVisibility: .visible, presenting: pendingImport) { url in
-                Button("Restore Backup", role: .destructive) { restoreBackup(url) }
-            } message: { _ in
-                Text("This replaces local accounts, posts, notes, and conversations. You can undo it with Recover Previous Save.")
-            }
             .alert("Backup", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") { message = nil } } message: { Text(message ?? "") }
             .confirmationDialog("Reset \(reset ?? "")?", isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } }), titleVisibility: .visible) {
                 Button("Reset \(reset ?? "")", role: .destructive) {
@@ -105,23 +94,8 @@ struct StudioSettingsScreen: View {
                 Text(reset == "Messages" ? "Deletes conversations and sending preferences for the current account. A recovery copy is saved first." : "Restores sample posts and clears feed comments and activity. Accounts, imported files, and messages are kept. A recovery copy is saved first.")
             }
     }
-    private func restoreBackup(_ url: URL) {
-        pendingImport = nil
-        backupBusy = true
-        Task {
-            let access = url.startAccessingSecurityScopedResource()
-            defer {
-                if access { url.stopAccessingSecurityScopedResource() }
-                backupBusy = false
-            }
-            do {
-                try await studio.restoreSave(url, accounts: accounts, social: social)
-                message = "Backup restored."
-            } catch { message = error.localizedDescription }
-        }
-    }
-
 }
+
 struct StudioPostsHome: View {
     var body: some View {
         List {

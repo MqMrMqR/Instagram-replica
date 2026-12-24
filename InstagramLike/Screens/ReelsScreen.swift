@@ -1,17 +1,5 @@
 import SwiftUI
 
-private struct ReelSnap: ScrollTargetBehavior {
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let height = context.containerSize.height
-        guard height > 0 else { return }
-        target.rect.origin.y = ReelPaging.destination(
-            start: context.originalTarget.rect.minY, projected: target.rect.minY,
-            velocity: context.velocity.dy, height: height, contentHeight: context.contentSize.height)
-        target.rect.size.height = height
-        target.anchor = .top
-    }
-}
-
 struct ReelsScreen: View {
     var isActive = true
     var headerInset: CGFloat = 0
@@ -49,45 +37,44 @@ struct ReelsScreen: View {
     var body: some View {
         let reels = items
         let ids = reels.map(\.id)
-        GeometryReader { geometry in
-            ZStack(alignment: .top) {
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(reels) { value in
-                            ReelPage(post: studio.demo(value), value: value,
-                                     isCurrent: (reelID ?? ids.first) == value.id,
-                                     isActive: isActive && comments.post == nil && !creating,
-                                     fit: fit, autoplay: autoplay, muted: $muted,
-                                     bottomInset: galleryIDs == nil ? 90 : 48)
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                                .id(value.id)
-                        }
-                    }.scrollTargetLayout().dockScrollSource(enabled: galleryIDs == nil)
-                }
-
-                .scrollTargetBehavior(ReelSnap())
-                .scrollPosition(id: $reelID, anchor: .center)
-                .scrollIndicators(.hidden)
-                .trackDock(galleryIDs == nil ? .reels : nil)
-                .onChange(of: galleryIDs == nil ? feed.reelsReset : 0) { _, _ in
-                    reelID = ids.first
-                    showHeader = true
-                }
-                if reels.isEmpty {
-                    ContentUnavailableView {
-                        Label("No reels yet", systemImage: "play.rectangle")
-                    } description: {
-                        Text(friends ? "Reels from people you follow will appear here." : "Choose + on Home to create a reel.")
-                    } actions: {
-                        if friends { Button("Show all reels") { friends = false } }
-                    }.frame(maxHeight: .infinity)
-                }
-                header.padding(.top, headerInset)
-                    .onChange(of: reels.isEmpty) { _, empty in if empty { onClose?() } }
-                    .opacity(showHeader ? 1 : 0).allowsHitTesting(showHeader).accessibilityHidden(!showHeader)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showHeader)
-            }.clipped()
-        }.background(.black)
+        ZStack(alignment: .top) {
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(reels) { value in
+                        ReelPage(post: studio.demo(value), value: value,
+                                 isCurrent: (reelID ?? ids.first) == value.id,
+                                 isActive: isActive && comments.post == nil && !creating,
+                                 fit: fit, autoplay: autoplay, muted: $muted,
+                                 bottomInset: galleryIDs == nil ? 90 : 48)
+                            .containerRelativeFrame([.horizontal, .vertical])
+                            .id(value.id)
+                    }
+                }.scrollTargetLayout().dockScrollSource(enabled: galleryIDs == nil)
+            }
+            // Use the same viewport for native paging and page sizing.
+            // iOS can interrupt deceleration when another flick starts.
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $reelID, anchor: .center)
+            .scrollIndicators(.hidden)
+            .trackDock(galleryIDs == nil ? .reels : nil)
+            .onChange(of: galleryIDs == nil ? feed.reelsReset : 0) { _, _ in
+                reelID = ids.first
+                showHeader = true
+            }
+            if reels.isEmpty {
+                ContentUnavailableView {
+                    Label("No reels yet", systemImage: "play.rectangle")
+                } description: {
+                    Text(friends ? "Reels from people you follow will appear here." : "Choose + on Home to create a reel.")
+                } actions: {
+                    if friends { Button("Show all reels") { friends = false } }
+                }.frame(maxHeight: .infinity)
+            }
+            header.padding(.top, headerInset)
+                .onChange(of: reels.isEmpty) { _, empty in if empty { onClose?() } }
+                .opacity(showHeader ? 1 : 0).allowsHitTesting(showHeader).accessibilityHidden(!showHeader)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showHeader)
+        }.clipped().background(.black)
 
             .onChange(of: ids, initial: true) { _, newIDs in
                 if !newIDs.contains(reelID ?? -1) { reelID = newIDs.first }
@@ -154,7 +141,7 @@ private struct ReelPage: View {
     @State private var paused: Bool?
     @State private var captionExpanded = false
     @State private var seekRequest: MediaSeek?
-    @State private var progress: Double = 0
+    @State private var timeline = ReelTimeline()
     @State private var clip = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -182,7 +169,7 @@ private struct ReelPage: View {
     private func move(to index: Int) {
         guard value.mediaIDs.indices.contains(index) else { return }
         seekRequest = nil
-        progress = 0
+        timeline.progress = 0
         clip = index
     }
     private func nextClip() {
@@ -196,7 +183,7 @@ private struct ReelPage: View {
             ZStack(alignment: .bottomLeading) {
                 MediaView(content: media, isActive: visible, isPlaying: playing,
                           isMuted: muted, fit: fit, seekRequest: seekRequest,
-                          onProgress: { progress = $0 }, onFinish: advancing ? nextClip : nil)
+                          onProgress: { timeline.progress = $0 }, onFinish: advancing ? nextClip : nil)
                     .id(clip)
                     .overlay {
                         if !playing && (video || hasClips) {
@@ -222,7 +209,7 @@ private struct ReelPage: View {
                 if hasClips {
                     clipStrip.padding(.horizontal, 16).padding(.bottom, bottomInset - 6)
                 } else if video {
-                    scrubber.padding(.horizontal, 16).padding(.bottom, bottomInset)
+                    ReelScrubber(timeline: timeline, seek: seek).padding(.horizontal, 16).padding(.bottom, bottomInset)
                 }
                 controls(short: short)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -231,16 +218,16 @@ private struct ReelPage: View {
         }
         .task(id: timedImage) {
             guard let current = timedImage else { return }
-            while progress < 1 {
+            while timeline.progress < 1 {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                 guard !Task.isCancelled, current == timedImage else { return }
-                progress = min(1, progress + 1.0 / 35)
+                timeline.progress = min(1, timeline.progress + 1.0 / 35)
             }
             nextClip()
         }
         .onChange(of: value.mediaIDs) { _, _ in move(to: 0) }
         .onChange(of: isCurrent) { _, current in
-            if !current { clip = 0; progress = 0; paused = nil; seekRequest = nil; captionExpanded = false }
+            if !current { clip = 0; timeline.progress = 0; paused = nil; seekRequest = nil; captionExpanded = false }
         }
         .onChange(of: autoplay) { _, _ in paused = nil }
         .lightFeedback(trigger: liked).lightFeedback(trigger: saved).lightFeedback(trigger: reposted)
@@ -315,7 +302,7 @@ private struct ReelPage: View {
             HStack(spacing: gap) {
                 ForEach(value.mediaIDs.indices, id: \.self) { index in
                     GeometryReader { part in
-                        let fill: CGFloat = index < clip ? 1 : (index == clip ? max(0.035, progress) : 0)
+                        let fill: CGFloat = index < clip ? 1 : (index == clip ? max(0.035, timeline.progress) : 0)
                         Capsule().fill(.white.opacity(0.32)).overlay(alignment: .leading) {
                             Capsule().fill(.white).frame(width: max(0, part.size.width * fill))
                         }
@@ -327,7 +314,7 @@ private struct ReelPage: View {
                     let index = Int(position)
                     if index != clip { move(to: index) }
                     else if video { seek(position - CGFloat(index)) }
-                    else { progress = position - CGFloat(index) }
+                    else { timeline.progress = position - CGFloat(index) }
                 })
         }.frame(height: 28)
             .accessibilityElement(children: .ignore)
@@ -336,23 +323,9 @@ private struct ReelPage: View {
             .accessibilityAdjustableAction { direction in move(to: clip + (direction == .increment ? 1 : -1)) }
     }
 
-    private var scrubber: some View {
-        GeometryReader { track in
-            Rectangle().fill(.white.opacity(0.32)).frame(height: 2).overlay(alignment: .leading) {
-                Rectangle().fill(.white).frame(width: track.size.width * progress, height: 2)
-            }.frame(maxHeight: .infinity).contentShape(Rectangle())
-                .onTapGesture { point in seek(point.x / max(1, track.size.width)) }
-                .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { drag in
-                    guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
-                    seek(drag.location.x / max(1, track.size.width))
-                })
-        }.frame(height: 16).accessibilityElement(children: .ignore)
-            .accessibilityLabel("Reel progress").accessibilityValue("\(Int(progress * 100)) percent")
-            .accessibilityAdjustableAction { direction in seek(progress + (direction == .increment ? 0.1 : -0.1)) }
-    }
     private func seek(_ value: Double) {
-        progress = min(1, max(0, value))
-        seekRequest = MediaSeek(fraction: progress)
+        timeline.progress = min(1, max(0, value))
+        seekRequest = MediaSeek(fraction: timeline.progress)
     }
     private func action(_ symbol: String, count: Int, label: String, color: Color = .white, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
@@ -369,6 +342,31 @@ private struct ReelPage: View {
                 }
             }.frame(width: 44, height: count > 0 ? 54 : 35).contentShape(Rectangle())
         }.buttonStyle(SubtlePressStyle()).accessibilityLabel(label).accessibilityValue(String(count))
+    }
+}
+
+// Only the progress indicator needs to redraw on each playback tick.
+@Observable private final class ReelTimeline {
+    var progress: Double = 0
+}
+
+private struct ReelScrubber: View {
+    let timeline: ReelTimeline
+    let seek: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { track in
+            Rectangle().fill(.white.opacity(0.32)).frame(height: 2).overlay(alignment: .leading) {
+                Rectangle().fill(.white).frame(width: track.size.width * timeline.progress, height: 2)
+            }.frame(maxHeight: .infinity).contentShape(Rectangle())
+                .onTapGesture { point in seek(point.x / max(1, track.size.width)) }
+                .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { drag in
+                    guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
+                    seek(drag.location.x / max(1, track.size.width))
+                })
+        }.frame(height: 16).accessibilityElement(children: .ignore)
+            .accessibilityLabel("Reel progress").accessibilityValue("\(Int(timeline.progress * 100)) percent")
+            .accessibilityAdjustableAction { direction in seek(timeline.progress + (direction == .increment ? 0.1 : -0.1)) }
     }
 }
 #Preview("Reels") { NavigationStack { ReelsScreen() }.environmentObject(AccountStore()).environmentObject(PreviewSocialStore()).environmentObject(PreviewRouter()).environmentObject(CommentPresenter()).environmentObject(FeedScrollState()).preferredColorScheme(.dark) }

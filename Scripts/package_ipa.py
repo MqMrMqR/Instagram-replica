@@ -46,6 +46,9 @@ def check_ipa(path, for_signing=False):
         require(info.get("CFBundleURLTypes") == [{"CFBundleURLName": "Instagram-replica local links",
                                                   "CFBundleURLSchemes": ["instagramlike"]}],
                 "Unexpected URL scheme")
+        if for_signing:
+            require(info.get("UIFileSharingEnabled") is True and info.get("LSSupportsOpeningDocumentsInPlace") is True,
+                    "Files transfer folder is unavailable")
         require(info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"], "Not an iPhone device build")
         require(1 in info.get("UIDeviceFamily", []), "iPhone device family missing")
         require("UIInterfaceOrientationPortrait" in info.get("UISupportedInterfaceOrientations", []),
