@@ -1,0 +1,44 @@
+name: Publish Instagram-replica 1.0.4
+on:
+  push:
+    branches: [release-1.0.4]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'MqMrMqR/Instagram-replica'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_REPO: MqMrMqR/Instagram-replica
+      GH_TOKEN: ${{ github.token }}
+      TARGET: bf3c33bbfac0257398998b0978db64c1b28eebac
+    steps:
+      - name: Verify the release commit and unsigned IPA
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$TARGET"
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/git/blobs/37df08c4f29ae7b16a830e47e7fcd51927da9233" > Instagram-replica.ipa
+          echo '8eecc1ddd2061bcd8b5136e6a760e03c1a951bf8a813d6c4db546cf7b9eeb948  Instagram-replica.ipa' | sha256sum --check
+          unzip -tq Instagram-replica.ipa
+      - name: Publish v1.0.4 with the verified IPA
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          - Reels now bring the heart and other actions closer together when counts are zero. Tapping Like and then Unlike returns the heart to its original position.
+          - Home and profile posts now use the publication date, newest first. Editing a date updates the open profile gallery. Pins and manual arrangements still take priority.
+          - Open **Post options → Edit post** to change a post directly. Save confirms the change, and Cancel leaves the post untouched.
+          - Pull down at the top of a feed to refresh local content and retry media.
+          - View another saved profile’s note and reply from the current account. Conversations, chat preferences and map pins stay separate.
+          - Post actions remain available when their counts are zero. The icons stay visible without a zero beside them.
+
+          ### Install on iPhone
+
+          Download **Instagram-replica.ipa** below. This is an unsigned build for iOS 17 or later. Sign it before installing. To update an existing installation, export a backup first, keep the same signing identity and bundle identifier, and install over the existing app.
+
+          **SHA-256**
+          `8eecc1ddd2061bcd8b5136e6a760e03c1a951bf8a813d6c4db546cf7b9eeb948`
+          NOTES
+          gh release create v1.0.4 Instagram-replica.ipa --repo "$GH_REPO" --target "$TARGET" --latest --title "Instagram-replica 1.0.4 · Build 14" --notes-file notes.md
