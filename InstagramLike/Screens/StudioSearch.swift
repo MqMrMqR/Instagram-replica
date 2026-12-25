@@ -70,7 +70,8 @@ struct StudioProfileGrid: View {
             }.frame(maxWidth: .infinity).frame(minHeight: 286)
         } else {
             PostGallery(posts: posts, presentation: section == 1 ? .reels : .profile,
-                pins: section < 2 ? Set(studio.preferences(username).display?.pins ?? []) : [])
+                pins: section < 2 ? Set(studio.preferences(username).display?.pins ?? []) : [],
+                profileSource: (username, section))
         }
     }
 }
@@ -110,6 +111,7 @@ struct PostGallery: View {
     let posts: [StudioPost]
     var presentation: Presentation = .saved
     var pins: Set<Int> = []
+    var profileSource: (username: String, section: Int)?
     var onOpen: () -> Void = {}
     @ObservedObject private var studio = PreviewStudio.shared
     @State private var selected: Selection?
@@ -128,7 +130,7 @@ struct PostGallery: View {
                     .accessibilityValue(post.caption)
             }
         }.fullScreenCover(item: $selected) { selection in
-            ExplorePostDetail(post: selection.post, galleryIDs: selection.ids, opensReels: selection.opensReels)
+            ExplorePostDetail(post: selection.post, galleryIDs: selection.ids, opensReels: selection.opensReels, profileSource: profileSource)
                 .previewZoom(from: selection.id, in: tiles, disabled: reduceMotion)
         }
     }
@@ -149,13 +151,13 @@ struct PostGallery: View {
                 }.padding(8).shadow(radius: 3)
             }
             .overlay(alignment: .bottomLeading) {
-                if post.type == "reel" || presentation == .explore {
+                if let views = post.views, views > 0, post.type == "reel" || presentation == .explore {
                     LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .top, endPoint: .bottom)
                         .frame(height: 32)
                         .overlay(alignment: .bottomLeading) {
                             HStack(spacing: 4) {
                                 InstagramIcon(symbol: "views", size: 12)
-                                Text(FeedNumber.compact(post.views ?? 0)).lineLimit(1)
+                                Text(FeedNumber.compact(views)).lineLimit(1)
                             }.font(.system(size: 12, weight: .semibold))
                                 .padding(.horizontal, presentation == .explore ? 6 : 8)
                                 .padding(.bottom, presentation == .explore ? 6 : 9).shadow(radius: 2)
@@ -188,7 +190,7 @@ struct SavedPostsScreen: View {
                     description: Text("Tap the bookmark on a post or reel to find it here."))
                     .frame(maxHeight: .infinity)
             } else {
-                ScrollView { PostGallery(posts: posts) }.scrollIndicators(.hidden)
+                ScrollView { PostGallery(posts: posts) }.scrollIndicators(.hidden).localFeedRefresh()
             }
         }
         .background(Palette.background.ignoresSafeArea())

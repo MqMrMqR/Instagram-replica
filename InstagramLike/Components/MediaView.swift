@@ -49,6 +49,7 @@ private struct LocalVideoView: View {
     let onProgress: ((Double) -> Void)?
     let onFinish: (() -> Void)?
     @StateObject private var playback = LocalPlayback()
+    @Environment(\.localRefresh) private var refresh
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         ZStack {
@@ -63,6 +64,12 @@ private struct LocalVideoView: View {
             .onChange(of: seekRequest) { _, request in if let request { playback.seek(request.fraction) } }
             .onChange(of: url) { _, _ in update() }
             .onChange(of: scenePhase) { _, _ in update() }
+            .onChange(of: refresh) { _, _ in
+                if playback.player?.status == .failed || playback.player?.currentItem?.status == .failed {
+                    playback.stop()
+                    update()
+                }
+            }
             .onDisappear { playback.stop() }
     }
     private func update() { playback.update(url: url, active: isActive && scenePhase == .active, playing: isPlaying, muted: isMuted, onProgress: onProgress, onFinish: onFinish) }
@@ -221,6 +228,11 @@ private struct VideoPoster: View {
 }
 
 private struct ManagedFileImage: View {
+    private struct Request: Equatable {
+        let url: URL
+        let revision: Int
+    }
+    @Environment(\.localRefresh) private var refresh
     let url: URL
     var fit = false
     @State private var image: UIImage?
@@ -230,7 +242,7 @@ private struct ManagedFileImage: View {
                 if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill) }
                 else { Palette.surface }
             }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
-        }.task(id: url) {
+        }.task(id: Request(url: url, revision: refresh)) {
             let loader = Task.detached(priority: .userInitiated) { [url] () -> CGImage? in
                 guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
                 return CGImageSourceCreateThumbnailAtIndex(source, 0, [

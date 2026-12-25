@@ -70,6 +70,26 @@ enum OfflineTests {
         precondition(sequence.map(\.id) == [5, 7, 1])
         precondition(GalleryOrder.resolve([], from: tiles).isEmpty)
 
+        struct Entry: Identifiable {
+            let id: Int
+            var published: Date?
+        }
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        var entries = [
+            Entry(id: 5, published: nil),
+            Entry(id: 4, published: day.addingTimeInterval(-730 * 86400)),
+            Entry(id: 3, published: day.addingTimeInterval(-365 * 86400)),
+            Entry(id: 2, published: day.addingTimeInterval(-365 * 86400)),
+            Entry(id: 1, published: nil)
+        ]
+        let timeline = GalleryOrder.newestFirst(entries, by: \.published)
+        precondition(timeline.map(\.id) == [3, 2, 4, 5, 1])
+        let layout = GalleryOrder.applyingLayout(to: timeline, pins: [1, 1, 99], order: [5, 3, 3, 2, 1])
+        precondition(layout.map(\.id) == [1, 5, 3, 4, 2])
+        entries[1].published = day
+        precondition(GalleryOrder.newestFirst(entries, by: \.published).map(\.id) == [4, 3, 2, 5, 1])
+        print("PASS  Backdating, edits, ties, undated posts, pins and manual ordering")
+
         precondition(ProfileMetric.parse("0") == 0)
         precondition(ProfileMetric.parse("16.8k") == 16_800)
         precondition(ProfileMetric.parse("2,345") == 2_345)
@@ -141,6 +161,17 @@ enum OfflineTests {
         let saved = note.preparedForSaving()
         precondition(saved.text.count == InboxNote.limit && saved.details.place == point)
         print("PASS  Note limits, pins, overlap grouping and invalid locations")
+        let author = InboxNote(text: "New note", details: NoteDetails(tone: .cobalt, isMusic: true,
+            artist: "Example", place: point, editedAt: day))
+        let shared = InboxNote.visible(local: InboxNote(), published: author)
+        precondition(shared.text == author.text && shared.details.place == nil)
+        precondition(shared.details.tone == .cobalt && shared.summary == author.summary)
+        precondition(author.details.place == point)
+        precondition(InboxNote.visible(local: InboxNote(text: "Sample"), published: author) == shared)
+        let custom = InboxNote(text: "Viewer edit").preparedForSaving(now: day.addingTimeInterval(30))
+        precondition(InboxNote.visible(local: custom, published: author) == custom)
+        precondition(InboxNote.visible(local: InboxNote(), published: InboxNote()).isEmpty)
+        print("PASS  Cross-profile note styling, viewer edits and location isolation")
 
         let image = CGSize(width: 1280, height: 720)
         for ratio in [0.8, 1.0, 1.91] {

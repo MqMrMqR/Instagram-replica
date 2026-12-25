@@ -531,7 +531,10 @@ enum StudioError: LocalizedError {
                 removeFromGrid(previous)
             }
             state.posts[index] = post
-        } else { state.posts.insert(post, at: 0) }
+        } else {
+            if post.publishedAt == nil { post.publishedAt = .now }
+            state.posts.insert(post, at: 0)
+        }
         guard persist() else { state = previousState; return false }
         return true
     }
@@ -576,7 +579,11 @@ enum StudioError: LocalizedError {
     }
 
     func posts(at location: String, username: String? = nil) -> [StudioPost] {
-        visiblePosts.filter { $0.placements.contains(location) && (username == nil || $0.username == username) }
+        let posts = visiblePosts.filter { $0.placements.contains(location) && (username == nil || $0.username == username) }
+        switch location {
+        case "home", "profile", "reels": return GalleryOrder.newestFirst(posts, by: \.publishedAt)
+        default: return posts
+        }
     }
     // Preserve the exact grid order while continuing to reflect edits and deletions.
     func galleryPosts(in ids: [Int]) -> [StudioPost] {
@@ -590,14 +597,8 @@ enum StudioError: LocalizedError {
         persist()
     }
 
-    // Pinned and manually ordered tiles are scoped to this profile only. Newer
-    // posts which were not in the last arrangement appear just below the pins.
     static func arranged(_ posts: [StudioPost], display: ProfileDisplayOptions?, reels: Bool) -> [StudioPost] {
-        guard let display else { return posts }
-        var remaining = Dictionary(posts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let pinned = (display.pins ?? []).prefix(3).compactMap { remaining.removeValue(forKey: $0) }
-        let arranged = (reels ? [] : (display.gridOrder ?? [])).compactMap { remaining.removeValue(forKey: $0) }
-        return pinned + posts.filter { remaining[$0.id] != nil } + arranged
+        GalleryOrder.applyingLayout(to: posts, pins: display?.pins ?? [], order: reels ? [] : (display?.gridOrder ?? []))
     }
 
     func profilePosts(_ username: String, section: Int) -> [StudioPost] {
@@ -605,15 +606,17 @@ enum StudioError: LocalizedError {
         case 1:
             let reels = visiblePosts.filter { $0.username == username && $0.type == "reel" &&
                 !$0.placements.isDisjoint(with: ["profile", "reels"]) }
-            return Self.arranged(reels, display: preferences(username).display, reels: true)
+            return Self.arranged(GalleryOrder.newestFirst(reels, by: \.publishedAt), display: preferences(username).display, reels: true)
         case 2:
-            return visiblePosts.filter { $0.repostedBy?.contains(username) == true &&
+            let matches = visiblePosts.filter { $0.repostedBy?.contains(username) == true &&
                 !$0.placements.isDisjoint(with: ["home", "reels", "explore", "profile"]) }
+            return GalleryOrder.newestFirst(matches, by: \.publishedAt)
         case 3:
-            return visiblePosts.filter { post in
+            let matches = visiblePosts.filter { post in
                 guard let tags = post.tags, !post.placements.isDisjoint(with: ["home", "reels", "explore", "profile"]) else { return false }
                 return PreviewMentions.matches(in: tags).contains { $0.username == username }
             }
+            return GalleryOrder.newestFirst(matches, by: \.publishedAt)
         default: return Self.arranged(posts(at: "profile", username: username), display: preferences(username).display, reels: false)
         }
     }
@@ -840,7 +843,10 @@ enum StudioError: LocalizedError {
         persist()
     }
     func editablePosts(location: String? = nil, username: String? = nil) -> [StudioPost] {
-        state.posts.filter { (location == nil || $0.placements.contains(location!)) && (username == nil || $0.username == username) }
+        let matches = state.posts.filter { post in
+            (location.map { post.placements.contains($0) } ?? true) && (username == nil || post.username == username)
+        }
+        return GalleryOrder.newestFirst(matches, by: \.publishedAt)
     }
     func importMedia(data: Data, type: UTType, title: String) async throws -> StudioMedia {
         guard !data.isEmpty, data.count <= Self.maxFileBytes else { throw StudioError.invalid("Choose a file smaller than 40 MB.") }

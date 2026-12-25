@@ -74,7 +74,7 @@ struct ExploreScreen: View {
         }
         switch order {
         case .defaultOrder: return matches
-        case .recent: return matches.sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
+        case .recent: return GalleryOrder.newestFirst(matches, by: \.publishedAt)
         case .likes: return matches.sorted { $0.likes > $1.likes }
         case .views: return matches.sorted { ($0.views ?? 0) > ($1.views ?? 0) }
         }
@@ -150,7 +150,7 @@ struct ExploreScreen: View {
         return ScrollViewReader { reader in
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: headerInset + 104).id("explore-top")
+                    Color.clear.frame(height: 0).id("explore-top")
                     if posts.isEmpty {
                         ContentUnavailableView {
                             Label("No matching posts", systemImage: "square.grid.3x3")
@@ -166,6 +166,8 @@ struct ExploreScreen: View {
             }
 
             .scrollIndicators(.hidden)
+            .contentMargins(.top, headerInset + 104, for: .scrollContent)
+            .localFeedRefresh()
             .trackDock(.explore)
             .onChange(of: feed.exploreReset) { _, _ in
                 dismissSearch()
@@ -391,6 +393,7 @@ struct ExplorePostDetail: View {
     let post: DemoPost
     var galleryIDs: [Int]? = nil
     var opensReels: Bool? = nil
+    var profileSource: (username: String, section: Int)?
     @ObservedObject private var studio = PreviewStudio.shared
     @EnvironmentObject private var accounts: AccountStore
     @EnvironmentObject private var social: PreviewSocialStore
@@ -398,7 +401,9 @@ struct ExplorePostDetail: View {
     @StateObject private var router = PreviewRouter()
     @StateObject private var comments = CommentPresenter()
     var body: some View {
-        let ids = galleryIDs ?? [post.id]
+        // A publication-date edit can move a tile while the viewer stays open.
+        let ids = profileSource.map { studio.profilePosts($0.username, section: $0.section).map(\.id) }
+            ?? galleryIDs ?? [post.id]
         NavigationStack(path: $router.path) {
             Group {
                 if opensReels ?? (studio.post(post.id)?.type == "reel") {
@@ -440,8 +445,7 @@ struct ExplorePostDetail: View {
     }
 }
 
-// Capture the grid order at presentation. Resolve the cards from the live store
-// so editing or deleting a post never brings back a stale snapshot.
+// Resolve the current grid IDs against live data, including edits and deletions.
 private struct GalleryFeed: View {
     let ids: [Int]
     let initialID: Int
@@ -463,6 +467,7 @@ private struct GalleryFeed: View {
                         }
                     }
                 }
+                .localFeedRefresh()
                 .onAppear {
                     // Anchor once after layout. A persistent scroll binding can
                     // retarget a neighboring row when caption heights change.

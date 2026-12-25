@@ -76,8 +76,8 @@ struct PostCard: View {
                 }
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     let value = studio.post(post.id)
-                    Text(PostDateLabel.text(date: value?.publishedAt, style: value?.dateStyle, custom: value?.customDateLabel, now: context.date))
-                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    let date = PostDateLabel.text(date: value?.publishedAt, style: value?.dateStyle, custom: value?.customDateLabel, now: context.date)
+                    if !date.isEmpty { Text(date).font(.system(size: 12)).foregroundStyle(Palette.muted) }
                 }
             }.font(.system(size: 14)).padding(.horizontal, 12).padding(.bottom, 18)
         }.playbackVisibility($visible)
@@ -151,13 +151,9 @@ struct PostCard: View {
             metricButton(symbol: liked ? "heart.fill" : "heart", count: value?.likes ?? post.likes, label: liked ? "Unlike" : "Like", font: font, icon: icon, color: liked ? .red : .white) {
                 studio.setEngagement(.like, active: !liked, postID: post.id, by: owner)
             }
-            if social.commentTotal(post.id, configured: post.commentCount) > 0 {
-                metricButton(symbol: "bubble", count: social.commentTotal(post.id, configured: post.commentCount), label: "Comments", font: font, icon: icon) { comments.show(post.id) }
-            }
-            if (value?.reposts ?? post.reposts) > 0 || reposted {
-                metricButton(symbol: reposted ? "repost.checked" : "arrow.2.squarepath", count: value?.reposts ?? post.reposts, label: reposted ? "Remove repost" : "Repost", font: font, icon: icon) {
-                    studio.setEngagement(.repost, active: !reposted, postID: post.id, by: owner)
-                }
+            metricButton(symbol: "bubble", count: social.commentTotal(post.id, configured: post.commentCount), label: "Comments", font: font, icon: icon) { comments.show(post.id) }
+            metricButton(symbol: reposted ? "repost.checked" : "arrow.2.squarepath", count: value?.reposts ?? post.reposts, label: reposted ? "Remove repost" : "Repost", font: font, icon: icon) {
+                studio.setEngagement(.repost, active: !reposted, postID: post.id, by: owner)
             }
             metricButton(symbol: "paperplane", count: post.shares, label: "Share post", font: font, icon: icon) { showShare = true }
             Spacer(minLength: 0)
@@ -170,9 +166,11 @@ struct PostCard: View {
         Button(action: action) {
             HStack(spacing: icon < 19 ? 3 : 5) {
                 InstagramIcon(symbol: symbol, size: icon).foregroundStyle(color)
-                Text(FeedNumber.engagement(count)).font(.system(size: font, weight: .semibold))
-                    .lineLimit(1).minimumScaleFactor(0.76).fixedSize(horizontal: icon >= 19, vertical: true)
-            }.frame(minHeight: 44).contentShape(Rectangle())
+                if count > 0 {
+                    Text(FeedNumber.engagement(count)).font(.system(size: font, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.76).fixedSize(horizontal: icon >= 19, vertical: true)
+                }
+            }.frame(minWidth: count == 0 ? 30 : nil, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(SubtlePressStyle()).accessibilityLabel(label).accessibilityValue(String(count))
     }
     private func mediaPage(_ index: Int) -> some View {

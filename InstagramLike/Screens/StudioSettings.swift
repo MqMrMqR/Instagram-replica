@@ -117,7 +117,7 @@ struct StudioPostList: View {
         List {
             NavigationLink("Add \(location == "story" ? "Story" : "Post")") {
                 StudioPostEditor(post: StudioPost(id: studio.nextPostID(), username: username ?? accounts.current.username, mediaIDs: [],
-                    placements: [location ?? "profile"], contentType: location == "reels" ? "reel" : "post"), username: username ?? accounts.current.username)
+                    placements: [location ?? "profile"], contentType: location == "reels" ? "reel" : "post", publishedAt: .now), username: username ?? accounts.current.username)
             }
             Section("Current \(title)") {
                 ForEach(values) { post in
@@ -146,7 +146,14 @@ struct StudioPostEditor: View {
     @State private var picker = false
     @State private var error: String?
     @State private var crop: StudioCropRequest?
-    init(post: StudioPost? = nil, username: String) { _post = State(initialValue: post ?? StudioPost(id: PreviewStudio.shared.nextPostID(), username: username, mediaIDs: [])) }
+    private let onClose: (() -> Void)?
+    init(post: StudioPost? = nil, username: String, onClose: (() -> Void)? = nil) {
+        self.onClose = onClose
+        _post = State(initialValue: post ?? StudioPost.draft(.post, author: username))
+    }
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
     var body: some View {
         Form {
             Section("Content") {
@@ -188,12 +195,20 @@ struct StudioPostEditor: View {
                 Text("Selected accounts appear as profile bubbles over the media. These lists do not change the displayed statistics.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("Publication Date") {
-                DatePicker("Published On", selection: Binding(get: { post.publishedAt ?? Date().addingTimeInterval(-6 * 86400) }, set: { post.publishedAt = $0 }), displayedComponents: [.date, .hourAndMinute])
-                Picker("Display", selection: Binding(get: { post.dateStyle ?? "relative" }, set: { post.dateStyle = $0; if post.publishedAt == nil { post.publishedAt = Date().addingTimeInterval(-6 * 86400) } })) {
+                if let published = post.publishedAt {
+                    DatePicker("Published On", selection: Binding(get: { post.publishedAt ?? published }, set: { post.publishedAt = $0 }), displayedComponents: [.date, .hourAndMinute])
+                } else {
+                    Button("Set publication date") { post.publishedAt = .now }
+                    Text("Undated posts appear after dated posts.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Picker("Display", selection: Binding(get: { post.dateStyle ?? "relative" }, set: { post.dateStyle = $0 })) {
                     Text("Time Ago").tag("relative"); Text("Full Date").tag("date"); Text("Custom Text").tag("custom")
                 }
                 if post.dateStyle == "custom" { TextField("For example: 1 week ago", text: optional($post.customDateLabel)) }
-                Text(PostDateLabel.text(date: post.publishedAt, style: post.dateStyle, custom: post.customDateLabel)).font(.footnote).foregroundStyle(.secondary)
+                if post.publishedAt != nil || post.dateStyle == "custom" {
+                    Text(PostDateLabel.text(date: post.publishedAt, style: post.dateStyle, custom: post.customDateLabel)).font(.footnote).foregroundStyle(.secondary)
+                }
+                Text("Published On controls the order. Custom text only changes the label.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("Show In") {
                 ForEach(StudioPost.locations, id: \.self) { key in
@@ -206,17 +221,21 @@ struct StudioPostEditor: View {
                     Text("Portrait · 9:16").tag(0.5625); Text("Portrait · 4:5").tag(0.8); Text("Square · 1:1").tag(1.0); Text("Landscape · 4:3").tag(1.333)
                 }
             }
-            if let error { Text(error).foregroundStyle(.red) }
         }.navigationTitle(editorTitle).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() } }
                 ToolbarItem(placement: .primaryAction) { if post.mediaIDs.count > 1 { EditButton() } }
                 ToolbarItem(placement: .cancellationAction) {
-                    if studio.post(post.id) == nil { Button("Cancel") { dismiss() } }
+                    if onClose != nil || studio.post(post.id) == nil { Button("Cancel") { close() } }
                 }
             }
+            .alert("Unable to save", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(error ?? "")
+            }
             .alert("Saved", isPresented: $savedPost) {
-                Button("Done") { dismiss() }
+                Button("Done") { close() }
             } message: {
                 Text("\(post.likes) likes · \(post.comments) comments · \(post.reposts) reposts · \(post.shares) shares · \(post.saves) saves")
             }
@@ -251,7 +270,7 @@ struct StudioPostEditor: View {
                 error = "Story saved, but visibility was not updated. Try saving again."; return
             }
         }
-        if editing { savedPost = true } else { dismiss() }
+        if editing { savedPost = true } else { close() }
     }
 }
 struct StudioCountField: View {
@@ -744,7 +763,7 @@ private struct ProfileGridEditor: View {
                     display.gridOrder = ids
                     display.pins = ids.filter { pins.contains($0) }
                 }
-            } footer: { Text("Drag to reorder. Up to three pinned posts stay at the top. Save from Edit profile.") }
+            } footer: { Text("Posts are newest first by default. Drag to reorder or pin up to three posts. Reset order removes pins and restores date order. Save from Edit profile.") }
             Button("Reset order") { display.gridOrder = nil; display.pins = nil }
         }.environment(\.editMode, .constant(.active)).navigationTitle("Reorder grid")
     }

@@ -44,7 +44,7 @@ struct LocalPostScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             PreviewBackHeader(title: "Post") { EmptyView() }
-            if let post { ScrollView { PostCard(post: post) } }
+            if let post { ScrollView { PostCard(post: post) }.localFeedRefresh() }
             else { ContentUnavailableView("Post unavailable", systemImage: "photo", description: Text("Import the save containing this post first.")) }
         }.background(Palette.background).toolbar(.hidden, for: .navigationBar)
     }

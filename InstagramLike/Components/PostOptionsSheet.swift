@@ -15,6 +15,18 @@ struct PostOptionsSheet: View {
     private var post: StudioPost? { postID.flatMap { studio.post($0) } }
 
     var body: some View {
+        // Keep one presentation for the entire edit. A second sheet can be
+        // dismissed together with the options panel during a feed layout change.
+        if let editing {
+            NavigationStack {
+                StudioPostEditor(post: editing, username: editing.username, onClose: { dismiss() })
+            }.preferredColorScheme(.dark)
+        } else {
+            options
+        }
+    }
+
+    private var options: some View {
         EdgePanel(height: post == nil ? 222 : openComments == nil ? 346 : 396) {
             ScrollView {
                 VStack(spacing: 10) {
@@ -53,7 +65,7 @@ struct PostOptionsSheet: View {
                                 Divider()
                             }
                         }
-                        row(social.notes[authorUsername] == nil ? "Add a note for this account" : "View account note", "text.bubble") {
+                        row(social.note(for: authorUsername).isEmpty ? "Add a note for this account" : "View account note", "text.bubble") {
                             selectedNote = social.selectNote(authorUsername)
                         }
                     }.background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
@@ -62,9 +74,6 @@ struct PostOptionsSheet: View {
             }.scrollIndicators(.hidden)
         }
         .preferredColorScheme(.dark).foregroundStyle(.white)
-        .sheet(item: $editing, onDismiss: { dismiss() }) { post in
-            NavigationStack { StudioPostEditor(post: post, username: post.username) }
-        }
         .sheet(item: $selectedNote) { InboxNoteEditor(selection: $0) }
         .fullScreenCover(isPresented: $viewingAuthor) { LocalProfileHost(username: authorUsername) }
         .accessibilityAction(.escape) { dismiss() }

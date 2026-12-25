@@ -98,3 +98,39 @@ struct RepostThoughtSheet: View {
             .onDisappear { focused = false; KeyboardDismissal.dismiss() }
     }
 }
+
+private struct LocalRefreshKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+extension EnvironmentValues {
+    var localRefresh: Int {
+        get { self[LocalRefreshKey.self] }
+        set { self[LocalRefreshKey.self] = newValue }
+    }
+}
+
+private struct LocalFeedRefresh: ViewModifier {
+    @State private var revision = 0
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.localRefresh, revision)
+            .scrollBounceBehavior(.always, axes: .vertical)
+            .refreshable {
+                // The active in-memory save is authoritative. Recompute lists
+                // and reload this scroll view's media without resetting its ID,
+                // replaying migrations or discarding uncommitted edits.
+                await MainActor.run {
+                    PreviewStudio.shared.objectWillChange.send()
+                    revision += 1
+                }
+                // Keep the native indicator visible even for a fast local read.
+                try? await Task.sleep(for: .milliseconds(420))
+            }
+    }
+}
+
+extension View {
+    func localFeedRefresh() -> some View { modifier(LocalFeedRefresh()) }
+}

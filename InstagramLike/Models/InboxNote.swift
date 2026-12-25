@@ -53,6 +53,17 @@ struct InboxNote: Equatable {
         return "♫ " + text + (details.artist.isEmpty ? "" : " · " + details.artist)
     }
 
+    // A locally edited contact note can override the author's published note.
+    // Never propagate a map pin from one saved inbox to another.
+    static func visible(local: Self, published: Self) -> Self {
+        guard !published.isEmpty else { return local }
+        if !local.isEmpty, let edited = local.details.editedAt,
+           edited >= (published.details.editedAt ?? .distantPast) { return local }
+        var result = published
+        result.details.place = local.details.place
+        return result
+    }
+
     func preparedForSaving(now: Date = .now) -> Self {
         var note = self
         note.text = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.limit))

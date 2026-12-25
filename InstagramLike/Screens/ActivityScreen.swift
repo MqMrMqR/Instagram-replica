@@ -61,7 +61,7 @@ struct ActivityScreen: View {
                         ContentUnavailableView("No activity", systemImage: "bubble", description: Text("Add activity in Settings → Activity."))
                     }
                 }.padding(16)
-            }.scrollIndicators(.hidden)
+            }.scrollIndicators(.hidden).localFeedRefresh()
         }.background(Palette.background).toolbar(.hidden, for: .navigationBar)
             .accountSwitcher(isPresented: $showAccounts)
             .onAppear { studio.markActivityRead(for: accounts.current.username) }

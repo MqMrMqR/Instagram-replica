@@ -24,7 +24,7 @@ struct NotesMapScreen: View {
     private var owner: String { accounts.current.username }
     private var pins: [NotePin] {
         social.noteUsernames.compactMap { name in
-            guard let place = social.noteDetails[name]?.place, place.isValid else { return nil }
+            guard let place = social.note(for: name).details.place, place.isValid else { return nil }
             return NotePin(id: name, place: place)
         }
     }
@@ -40,8 +40,8 @@ struct NotesMapScreen: View {
         var seen = Set<String>()
         return ([owner] + social.noteUsernames + contacts).filter { name in
             guard seen.insert(name).inserted else { return false }
-            if filter == .notes && social.notes[name] == nil { return false }
-            if filter == .pinned && social.noteDetails[name]?.place == nil { return false }
+            if filter == .notes && social.note(for: name).isEmpty { return false }
+            if filter == .pinned && social.note(for: name).details.place == nil { return false }
             if term.isEmpty { return true }
             let note = social.note(for: name)
             let searchable = [name, displayName(name), note.summary, note.details.place?.name ?? ""]

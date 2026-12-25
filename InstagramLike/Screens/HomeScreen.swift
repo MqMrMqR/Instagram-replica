@@ -350,7 +350,7 @@ struct HomeScreen: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    Color.clear.frame(height: headerInset + 52).id("home-top")
+                    Color.clear.frame(height: 0).id("home-top")
                     StoryRow()
                     ForEach(posts) { post in
                         PostCard(post: studio.demo(post), isActive: isActive && !creating)
@@ -368,6 +368,8 @@ struct HomeScreen: View {
                 .padding(.bottom, 91).dockScrollSource()
             }
             .scrollIndicators(.hidden)
+            .contentMargins(.top, headerInset + 52, for: .scrollContent)
+            .localFeedRefresh()
             .trackDock(.home, raised: $raised)
             .overlay(alignment: .top) {
                 header.padding(.top, headerInset)

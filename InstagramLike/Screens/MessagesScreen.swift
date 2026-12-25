@@ -81,6 +81,7 @@ struct MessagesScreen: View {
                 .listStyle(.plain).scrollContentBackground(.hidden)
                 .contentMargins(.top, 0, for: .scrollContent).contentMargins(.bottom, 86, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately).scrollIndicators(.hidden)
+                .localFeedRefresh()
                 .trackDock(.messages)
                 .onChange(of: feed.messagesReset) { _, _ in
                     guard !searching || !visible.isEmpty else { return }
@@ -245,7 +246,7 @@ struct MessagesScreen: View {
                         Button(item.rawValue) { social.moveConversation(username, to: item) }
                     }
                 }
-                Button(social.notes[username] == nil ? "Add note" : "View note", systemImage: "text.bubble") { selectedNote = social.selectNote(username) }
+                Button(social.note(for: username).isEmpty ? "Add note" : "View note", systemImage: "text.bubble") { selectedNote = social.selectNote(username) }
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = username }
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {

@@ -56,6 +56,7 @@ struct ReelsScreen: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $reelID, anchor: .center)
             .scrollIndicators(.hidden)
+            .localFeedRefresh()
             .trackDock(galleryIDs == nil ? .reels : nil)
             .onChange(of: galleryIDs == nil ? feed.reelsReset : 0) { _, _ in
                 reelID = ids.first
@@ -278,18 +279,18 @@ private struct ReelPage: View {
     }
 
     private func controls(short: Bool) -> some View {
-        VStack(spacing: short ? 4 : 17) {
-            action(liked ? "heart.fill" : "heart", count: post.likes, label: liked ? "Unlike" : "Like", color: liked ? .red : .white) {
+        VStack(spacing: short ? 0 : 8) {
+            action(liked ? "heart.fill" : "heart", short: short, count: post.likes, label: liked ? "Unlike" : "Like", color: liked ? .red : .white) {
                 studio.setEngagement(.like, active: !liked, postID: post.id, by: owner)
             }
-            action("bubble", count: social.commentTotal(post.id, configured: post.commentCount), label: "Comments") {
+            action("bubble", short: short, count: social.commentTotal(post.id, configured: post.commentCount), label: "Comments") {
                 comments.show(post.id)
             }
-            action(reposted ? "repost.checked" : "arrow.2.squarepath", count: post.reposts, label: reposted ? "Remove repost" : "Repost") {
+            action(reposted ? "repost.checked" : "arrow.2.squarepath", short: short, count: post.reposts, label: reposted ? "Remove repost" : "Repost") {
                 studio.setEngagement(.repost, active: !reposted, postID: post.id, by: owner)
             }
-            action("paperplane", count: post.shares, label: "Share reel") { sharing = true }
-            action(saved ? "bookmark.fill" : "bookmark", count: saved ? min(post.saves, Int.max - 1) + 1 : post.saves,
+            action("paperplane", short: short, count: post.shares, label: "Share reel") { sharing = true }
+            action(saved ? "bookmark.fill" : "bookmark", short: short, count: saved ? min(post.saves, Int.max - 1) + 1 : post.saves,
                    label: saved ? "Unsave" : "Save") { studio.toggleSaved(post.id, by: owner) }
             IconButton(symbol: "line.3.horizontal.decrease", label: "Reel options") { options = true }
         }.frame(width: 48).shadow(color: .black.opacity(0.5), radius: 4, y: 1)
@@ -327,7 +328,7 @@ private struct ReelPage: View {
         timeline.progress = min(1, max(0, value))
         seekRequest = MediaSeek(fraction: timeline.progress)
     }
-    private func action(_ symbol: String, count: Int, label: String, color: Color = .white, perform: @escaping () -> Void) -> some View {
+    private func action(_ symbol: String, short: Bool, count: Int, label: String, color: Color = .white, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             VStack(spacing: 6) {
                 InstagramIcon(symbol: symbol, size: 26).frame(width: 44, height: 33).foregroundStyle(color)
@@ -340,8 +341,13 @@ private struct ReelPage: View {
                     Text(FeedNumber.engagement(count)).font(.system(size: 12, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.75).contentTransition(.numericText())
                 }
-            }.frame(width: 44, height: count > 0 ? 54 : 35).contentShape(Rectangle())
+            }
+            // Collapse the label and its gap together. Keep a full tap target
+            // and let the bottom-anchored stack place the icons above this one.
+            .frame(width: 44, height: count > 0 ? 54 : 44)
+            .contentShape(Rectangle())
         }.buttonStyle(SubtlePressStyle()).accessibilityLabel(label).accessibilityValue(String(count))
+            .padding(.bottom, count > 0 ? (short ? 4 : 9) : 0)
     }
 }
 

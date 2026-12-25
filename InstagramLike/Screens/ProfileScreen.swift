@@ -57,6 +57,7 @@ struct ProfileScreen: View {
                     StudioProfileGrid(username: profile.username, section: section, isOwn: true)
                 }.padding(.bottom, 92).dockScrollSource()
             }
+            .localFeedRefresh()
             .trackDock(.profile)
             .scrollIndicators(.hidden)
             .onChange(of: feed.profileReset) { _, _ in

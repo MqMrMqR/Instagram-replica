@@ -115,6 +115,7 @@ extension View {
                     .frame(maxWidth: 84.5, alignment: .leading)
             }
             .buttonStyle(SubtlePressStyle()).accessibilityLabel(isOwn ? "Edit your note" : "View note")
+            .accessibilityValue(note.summary)
             .padding(.leading, 1.5).zIndex(1)
             self
         }.frame(width: 86, alignment: .leading)

@@ -187,7 +187,7 @@ struct ChatScreen: View {
     }
     private var introduction: some View {
         VStack(spacing: 8) {
-            if social.notes[username] != nil {
+            if !social.note(for: username).isEmpty {
                 Button { typing = false; selectedNote = social.selectNote(username) } label: {
                     NotePortrait(profile: profile, note: social.note(for: username), diameter: 88)
                 }.buttonStyle(SubtlePressStyle()).padding(.bottom, 4)

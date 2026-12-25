@@ -96,7 +96,7 @@ enum FeedNumber {
 enum PostDateLabel {
     static func text(date: Date?, style: String?, custom: String?, now: Date = Date()) -> String {
         if style == "custom", let custom, !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return custom }
-        guard let date else { return "6 days ago" }
+        guard let date else { return "" }
         if style == "date" {
             let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US")
             formatter.dateFormat = "MMMM d, yyyy"

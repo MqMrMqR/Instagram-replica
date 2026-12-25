@@ -62,7 +62,7 @@ struct PublicProfileScreen: View {
                         ProfileTabs(section: $section, tabs: tabs).padding(.top, 9).id("public-tabs")
                         StudioProfileGrid(username: profile.username, section: section)
                     }
-                }.scrollIndicators(.hidden)
+                }.scrollIndicators(.hidden).localFeedRefresh()
             }
         }.background(Palette.background).toolbar(.hidden, for: .navigationBar)
 

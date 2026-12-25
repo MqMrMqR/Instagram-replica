@@ -174,7 +174,11 @@ struct InboxNoteEditor: View {
                 }
             }.padding(14).background(Palette.surface.opacity(0.66), in: RoundedRectangle(cornerRadius: 18))
 
-            if !selection.note.isEmpty {
+            if selection.owner != selection.username {
+                Text("Edits only affect how this note appears in your current account.")
+                    .font(.caption).foregroundStyle(Palette.muted)
+            }
+            if social.hasLocalNote(for: selection.username) {
                 Button("Delete note", role: .destructive) { confirmDelete = true }.frame(minHeight: 44)
             }
         }

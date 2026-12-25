@@ -75,6 +75,12 @@ For a physical device, use your own development team and a unique bundle identif
 | Creator dashboard | Tap the settings gear to edit simulated statistics and apply follower-based presets. |
 | Settings | Search for controls, change profile counts, edit notes and conversations, import media or restore a backup. |
 
+### Post order and refresh
+
+Open **Post options → Edit post** and change **Published On** to move a post in the timeline. **Custom Text** changes the label only. Home and the profile grid show the newest post first, followed by undated posts in their original order. Pins and manual arrangements take priority on the grid. To remove both, choose **Edit profile → Reorder grid → Reset order** and save.
+
+Pull down at the top of a feed to refresh the local view and retry media. No network connection is required. You can view a saved account’s own note from its profile and reply from the account you’re using. Conversations and map pins stay separate.
+
 ## Profile counts
 
 Open **Profile → ☰ → Profile counts**. Each value is independent. Automatic counts change when you publish or delete a post, follow or unfollow someone, or change the local follower list. A carousel counts once. Stories and highlights alone do not count as posts.

@@ -103,8 +103,8 @@ enum ChatScrollMetrics {
     @Published private(set) var incomingMode: [String: Bool] = [:]
     @Published private(set) var inbox: [String: ConversationState] = [:]
     private let studio: PreviewStudio
-    @Published private(set) var notes: [String: String] = [:]
-    @Published private(set) var noteDetails: [String: NoteDetails] = [:]
+    @Published private var notes: [String: String] = [:]
+    @Published private var noteDetails: [String: NoteDetails] = [:]
     @Published private(set) var usesSampleInbox = true
     private var messagesReset = false
     private var owner: String
@@ -167,15 +167,31 @@ enum ChatScrollMetrics {
     }
 
     var noteUsernames: [String] {
-        notes.keys.sorted { left, right in
-            let a = noteDetails[left]?.editedAt ?? .distantPast
-            let b = noteDetails[right]?.editedAt ?? .distantPast
-            return a == b ? left < right : a > b
+        // A blank account stays blank. Also surface authored notes from people
+        // this viewer follows or already has a conversation with.
+        let chats = conversations.keys.filter { inbox[$0]?.deleted != true }
+        let contacts = Set(studio.preferences(owner).following).union(chats)
+        let candidates = Set(notes.keys).union(contacts)
+        let visible = candidates.compactMap { name -> (String, Date)? in
+            let note = note(for: name)
+            return note.isEmpty ? nil : (name, note.details.editedAt ?? .distantPast)
         }
+        return visible.sorted { a, b in
+            a.1 == b.1 ? a.0 < b.0 : a.1 > b.1
+        }.map { $0.0 }
     }
 
+    func hasLocalNote(for username: String) -> Bool { notes[username] != nil }
+
     func note(for username: String) -> InboxNote {
-        InboxNote(text: notes[username] ?? "", details: noteDetails[username])
+        let local = InboxNote(text: notes[username] ?? "", details: noteDetails[username])
+        // Only look up the other profile's own note. Do not merge inboxes or
+        // write the displayed copy back when switching accounts or exporting.
+        guard username != owner, let author = savedInboxes[username],
+              let text = author.notes[username] else { return local }
+        let details = author.noteDetails?[username]
+        let published = InboxNote(text: text, details: details?.isValid == true ? details : nil)
+        return InboxNote.visible(local: local, published: published)
     }
 
     func selectNote(_ username: String) -> NoteSelection {
@@ -214,7 +230,9 @@ enum ChatScrollMetrics {
               !selection.note.isEmpty, note(for: username) == selection.note else { return false }
         var messages = messages(for: username)
         messages.append(PreviewMessage(text: value, outgoing: true, replyTo: selection.note.summary))
-        let state = ConversationState(unread: false, folder: inbox[username]?.folder)
+        var state = chatSettings(username)
+        state.deleted = false
+        state.unread = false
         var updated = archive()
         updated.inboxes?[owner]?.conversations[username] = messages
         updated.inboxes?[owner]?.inbox[username] = state
