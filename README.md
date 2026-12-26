@@ -1,21 +1,25 @@
+[![Watch the Instagram-replica demo — Home and Messages on iPhone](https://repository-images.githubusercontent.com/1502055424/2cff1b3e-ad96-4f0a-8684-52152d1d8a72)](#demo)
+
 # Instagram-replica · Instagram Clone for iOS
 
-SwiftUI · iPhone · iOS 17+ · [MIT for source code](#license)
+**See the same post from two accounts on one iPhone.** Instagram-replica is an unofficial SwiftUI recreation of Instagram. Mix photos and videos in a carousel, switch profiles to see it in the feed, or write both sides of a DM conversation.
 
-**Instagram-replica** is an unofficial Instagram simulator for iPhone built with SwiftUI. Switch between local profiles, publish a post, then see it from a friend's account. You can edit both sides of a DM conversation, browse Stories and Reels, and place Notes on an offline map. The demo runs without an Instagram login, API key or server.
+The demo runs offline on **iOS 17+** without an Instagram login, API key, or server. The project is independent of Instagram and Meta.
 
-**[Download the iPhone IPA](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Instagram-replica.ipa)** · [Release notes](https://github.com/MqMrMqR/Instagram-replica/releases/latest) · [Help wanted](#help-wanted) · [Contributors](#contributors)
+**[Download the iPhone IPA](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Instagram-replica.ipa)** · [Run in Xcode](#try-it) · [Release notes](https://github.com/MqMrMqR/Instagram-replica/releases/latest) · [Help wanted](#help-wanted) · [Contributors](#contributors) · [MIT for code](#license)
+
+## Demo
+
+[![15-second demo of the floating dock, Notes map, post counts and account switching](Preview/Demo.webp)](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4)
+
+[15-second demo](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4) · [iPhone tour with captions](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/iPhone-tour.mp4)
+
+### Make an Instagram mockup offline
 
 - **iOS Simulator** — [Open the SwiftUI project in Xcode](#try-it) and run it on a simulated iPhone with iOS 17 or later.
 - **iPhone** — Sign the unsigned IPA with your own Apple development credentials before installing it. [Updating an existing installation?](#updating-on-iphone)
 
-### Make an Instagram mockup offline
-
-For a SwiftUI prototype or a fake Instagram profile with fictional data, create two local accounts and switch between them to preview the same post. You can build a mock feed, test a carousel, or rehearse a DM exchange on one iPhone. Changes stay on the device. The app is independent of Instagram and Meta.
-
-[![15-second demo of the floating dock, Notes map, post counts and account switching](Preview/Demo.webp)](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4)
-
-[15-second demo](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4) · [iPhone tour with captions](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/iPhone-tour.mp4) · [Run in Simulator](#try-it)
+Use the built-in accounts or create a fake Instagram profile with fictional details. Browse Stories and Reels, add a Note to the offline map, and preview your profile in the iOS Simulator. Your changes stay on the device.
 
 ## Help wanted
 
