@@ -103,19 +103,20 @@ private struct CreationGallery: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var studio = PreviewStudio.shared
     @State private var showBanner = false
-    @State private var mode: Format = .reel
+    @State private var mode: Format = .post
     @State private var filter: Filter = .all
     @State private var selected: [String] = []
     @State private var multiple = true
     @State private var picker = false
-    @State private var pickedID: String?
+    @State private var pickedIDs: [String] = []
     @State private var note: NoteSelection?
     @State private var draft: StudioPost?
     @State private var editingID: Int?
     @State private var overrideRatio: Double?
     @State private var closeFriends = false
-    @State private var sheetItem: PhotosPickerItem?
-    @State private var importing = false
+    @State private var sheetItems: [PhotosPickerItem] = []
+    @State private var position = 0
+    private var importing: Bool { !sheetItems.isEmpty }
     @State private var error: String?
     @AppStorage("instagramlike.creation.dismissedTip") private var dismissedTip = false
 
@@ -136,10 +137,11 @@ private struct CreationGallery: View {
             selectors
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: 1), count: 3), spacing: 1) {
-                    PhotosPicker(selection: $sheetItem, matching: .any(of: [.images, .videos])) {
+                    PhotosPicker(selection: $sheetItems, maxSelectionCount: multiple ? nil : 1,
+                                 selectionBehavior: multiple ? .ordered : .default, matching: .any(of: [.images, .videos])) {
                         Rectangle().fill(Color(white: 0.105)).aspectRatio(0.5625, contentMode: .fit)
                             .overlay {
-                                if importing { ProgressView() }
+                                if importing { ProgressView("\(position) of \(sheetItems.count)") }
                                 else { Image(systemName: "camera.fill").font(.system(size: 21)) }
                             }
                     }.disabled(importing).accessibilityLabel("Choose from Photos")
@@ -148,6 +150,7 @@ private struct CreationGallery: View {
             }.scrollIndicators(.hidden)
             formats
         }
+        .disabled(importing)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea()).foregroundStyle(.white).buttonStyle(.plain)
         .task {
@@ -156,28 +159,21 @@ private struct CreationGallery: View {
             withAnimation(reduceMotion ? nil : Motion.chrome) { showBanner = true }
         }
         .sheet(isPresented: $picker, onDismiss: {
-            if let id = pickedID {
-                pickedID = nil
-                select(id)
-            }
-        }) { StudioMediaPicker { item in pickedID = item.id } }
+            addSelection(pickedIDs)
+            pickedIDs = []
+        }) { StudioMediaPicker(multiple: multiple) { item in pickedIDs.append(item.id) } }
         .sheet(item: $note) { InboxNoteEditor(selection: $0) }
         .sheet(item: $draft, onDismiss: {
             if let id = editingID, studio.post(id) != nil { close() }
             editingID = nil
         }) { value in NavigationStack { StudioPostEditor(post: value, username: value.username) } }
-        .task(id: sheetItem) {
-            guard let item = sheetItem else { return }
-            importing = true
-            defer { importing = false; sheetItem = nil }
-            do {
-                guard let type = item.supportedContentTypes.first,
-                      let data = try await item.loadTransferable(type: Data.self) else { throw StudioError.invalid("Unable to read this media.") }
-                try Task.checkCancellation()
-                let media = try await studio.importMedia(data: data, type: type, title: "Imported media")
-                if !Task.isCancelled { filter = .all; select(media.id) }
-            } catch is CancellationError { }
-            catch { self.error = error.localizedDescription }
+        .task(id: sheetItems) {
+            guard !sheetItems.isEmpty else { return }
+            let result = await MediaImportSource.save(sheetItems.map(MediaImportSource.photo), to: studio) { position = $0 }
+            guard !Task.isCancelled else { return }
+            sheetItems = []
+            error = result.warning
+            addSelection(result.items.map(\.id))
         }
         .alert("Couldn’t import media", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
@@ -224,7 +220,7 @@ private struct CreationGallery: View {
     }
     private var shortcuts: some View {
         HStack(spacing: 8) {
-            Button { picker = true } label: { Label("Edits", systemImage: "slider.horizontal.3") }
+            Button { picker = true } label: { Label("Add media", systemImage: "photo.on.rectangle") }
             Menu {
                 Button("Portrait 9:16") { overrideRatio = 0.5625 }
                 Button("Portrait 4:5") { overrideRatio = 0.8 }
@@ -249,11 +245,11 @@ private struct CreationGallery: View {
             }
             Spacer()
             if !selected.isEmpty {
-                Button("Next", action: continueEditing).font(.system(size: 14, weight: .semibold))
+                Button("Next (\(selected.count))", action: continueEditing).font(.system(size: 14, weight: .semibold))
                     .padding(.horizontal, 16).frame(height: 32).background(Palette.actionBlue, in: Capsule())
             } else {
                 Button { multiple.toggle() } label: {
-                    Label(multiple ? "Cancel" : "Select", systemImage: "square.on.square")
+                    Label(multiple ? "Multiple" : "Single", systemImage: multiple ? "square.on.square" : "square")
                         .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 10).frame(height: 30)
                         .foregroundStyle(multiple ? .black : .white).background(multiple ? .white : Palette.surface, in: Capsule())
                 }
@@ -293,10 +289,18 @@ private struct CreationGallery: View {
                 }.contentShape(Rectangle())
         }.accessibilityLabel(item.title).accessibilityAddTraits(index == nil ? [] : .isSelected)
     }
+    private func addSelection(_ ids: [String]) {
+        guard let first = ids.first else { return }
+        filter = .all
+        if !multiple { select(first); return }
+        var existing = Set(selected)
+        selected += ids.filter { existing.insert($0).inserted }
+    }
     private func select(_ id: String) {
         if !multiple {
             selected = [id]
             continueEditing()
+            selected = []
         } else if let index = selected.firstIndex(of: id) { selected.remove(at: index) }
         else { selected.append(id) }
     }

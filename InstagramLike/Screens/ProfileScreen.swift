@@ -7,7 +7,6 @@ struct ProfileScreen: View {
     @State private var section = 0
     @State private var panel: String?
     @State private var noteSelection: NoteSelection?
-    @State private var showMap = false
     @State private var showSaved = false
     @State private var showAccounts = false
     @State private var showDashboard = false
@@ -67,7 +66,6 @@ struct ProfileScreen: View {
         .background(Palette.background)
         .onChange(of: profile.username) { _, _ in section = 0 }
         .sheet(item: $noteSelection) { InboxNoteEditor(selection: $0) }
-        .fullScreenCover(isPresented: $showMap) { NotesMapScreen() }
         .fullScreenCover(isPresented: $showSaved) { SavedPostsScreen() }
         .fullScreenCover(isPresented: $showDashboard) { NavigationStack { DashboardScreen(username: profile.username) }.preferredColorScheme(.dark) }
         .fullScreenCover(item: $highlight) { StoryViewerScreen(groups: [$0], initialIndex: 0) }
@@ -85,11 +83,16 @@ struct ProfileScreen: View {
         HStack(spacing: 14) {
             CreateContentMenu()
             Spacer(minLength: 0)
-            Button { showMap = true } label: {
+            Button {
+                withAnimation(reduceMotion ? nil : Motion.chrome) { studio.toggleProfileNote(profile.username) }
+            } label: {
                 InstagramIcon(symbol: "profile.wave", size: 27)
                     .foregroundStyle(Color(red: 0.02, green: 0.41, blue: 0.95))
                     .frame(width: 40, height: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Map and notes")
+            }.buttonStyle(.plain)
+                .accessibilityLabel(showsNote ? "Hide profile note" : "Show profile note")
+                .accessibilityValue(showsNote ? "Visible" : "Hidden")
+                .selectionFeedback(trigger: showsNote)
             IconButton(symbol: "line.3.horizontal", label: "Settings") { router.settingsPresented = true }
         }.padding(.horizontal, 18).frame(height: 50)
     }
@@ -115,12 +118,20 @@ struct ProfileScreen: View {
             }
         }.buttonStyle(.plain).foregroundStyle(.white).padding(.horizontal, 16)
     }
-    private var portrait: some View {
+    private var showsNote: Bool { studio.showsProfileNote(profile.username) }
+    @ViewBuilder private var portrait: some View {
+        if showsNote {
+            picture.profileNote(note: social.note(for: profile.username)) { noteSelection = social.selectNote(profile.username) }
+        } else {
+            picture.frame(height: 98, alignment: .bottom)
+        }
+    }
+    private var picture: some View {
         let stories = studio.posts(at: "story", username: profile.username)
         return ZStack(alignment: .bottomTrailing) {
             Button {
                 let media = stories.flatMap(\.mediaIDs)
-                if media.isEmpty { noteSelection = social.selectNote(profile.username) }
+                if media.isEmpty { if showsNote { noteSelection = social.selectNote(profile.username) } }
                 else {
                     currentStory = PreviewStoryGroup(username: profile.username, profile: profile,
                         count: media.count, mediaIDs: media, closeFriends: stories.first?.closeFriendsOnly ?? false,
@@ -133,7 +144,9 @@ struct ProfileScreen: View {
                             Circle().strokeBorder(stories.first?.closeFriendsOnly == true ? AnyShapeStyle(Palette.closeFriends) : AnyShapeStyle(Palette.story), lineWidth: 2.5)
                         }
                     }
-            }.buttonStyle(.plain).accessibilityLabel(stories.isEmpty ? "Profile picture" : "Your story")
+            }.buttonStyle(.plain).allowsHitTesting(!stories.isEmpty || showsNote)
+                .accessibilityRemoveTraits(stories.isEmpty && !showsNote ? .isButton : [])
+                .accessibilityLabel(stories.isEmpty ? "Profile picture" : "Your story")
                 .previewZoomSource(profile.username, in: storySpace, disabled: reduceMotion)
             Button { panel = "Story" } label: {
                 InstagramIcon(symbol: "profile.add", size: 12).foregroundStyle(Palette.background)
@@ -141,7 +154,6 @@ struct ProfileScreen: View {
                     .background(Palette.background, in: Circle().inset(by: -3)).frame(width: 42, height: 42).contentShape(Rectangle())
             }.buttonStyle(.plain).offset(x: 10, y: 10).accessibilityLabel("Add story")
         }
-        .profileNote(note: social.note(for: profile.username)) { noteSelection = social.selectNote(profile.username) }
     }
     private func profileAction(_ name: String) -> some View {
         Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.76)

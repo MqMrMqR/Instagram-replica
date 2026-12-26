@@ -138,6 +138,56 @@ struct StudioPostList: View {
             .toolbar { EditButton() }.onAppear { studio.migrateSamples() }
     }
 }
+// Give each occurrence its own identity, including duplicate photos in older posts.
+struct PostMediaOrder {
+    struct Entry: Identifiable {
+        let id = UUID()
+        let mediaID: String
+    }
+    private(set) var entries: [Entry]
+    init(_ ids: [String]) { entries = ids.map { Entry(mediaID: $0) } }
+    var ids: [String] { entries.map(\.mediaID) }
+    mutating func move(_ offsets: IndexSet, to destination: Int) {
+        entries.move(fromOffsets: offsets, toOffset: destination)
+    }
+}
+
+private struct ReorderPostMedia: View {
+    @Binding var mediaIDs: [String]
+    @State private var order: PostMediaOrder
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var studio = PreviewStudio.shared
+    init(mediaIDs: Binding<[String]>) {
+        _mediaIDs = mediaIDs
+        _order = State(initialValue: PostMediaOrder(mediaIDs.wrappedValue))
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(order.entries.enumerated()), id: \.element.id) { index, entry in
+                        HStack(spacing: 12) {
+                            MediaThumbnail(content: studio.content(entry.mediaID)).frame(width: 52, height: 65).clipped()
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(index == 0 ? "1 · Cover" : String(index + 1)).font(.subheadline.bold())
+                                Label(studio.media(entry.mediaID)?.title ?? "Media",
+                                      systemImage: studio.media(entry.mediaID)?.kind == "video" ? "video" : "photo")
+                                    .lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }.onMove { order.move($0, to: $1) }
+                } footer: { Text("Drag the handles to change the order. The first item is the cover. Tap Done, then save your post.") }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Reorder media").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { mediaIDs = order.ids; dismiss() } }
+            }
+        }.preferredColorScheme(.dark)
+    }
+}
+
 struct StudioPostEditor: View {
     @ObservedObject private var studio = PreviewStudio.shared
     @EnvironmentObject private var accounts: AccountStore
@@ -145,6 +195,7 @@ struct StudioPostEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var post: StudioPost
     @State private var savedPost = false
+    @State private var reordering = false
     @State private var picker = false
     @State private var error: String?
     @State private var crop: StudioCropRequest?
@@ -166,19 +217,40 @@ struct StudioPostEditor: View {
                     Text("Post").tag("post"); Text("Reel").tag("reel")
                 }.pickerStyle(.menu)
                 Toggle("Close Friends Only", isOn: Binding(get: { post.closeFriendsOnly ?? false }, set: { post.closeFriendsOnly = $0 }))
-                Button("Add Photo or Video") { picker = true }
+            }
+            Section("Media · \(post.mediaIDs.count)") {
+                Button("Add Photos and Videos", systemImage: "photo.on.rectangle.angled") { picker = true }
+                if post.mediaIDs.count > 1 {
+                    Button("Reorder media", systemImage: "arrow.up.arrow.down") { reordering = true }
+                }
                 ForEach(Array(post.mediaIDs.enumerated()), id: \.offset) { index, id in
                     HStack {
-                        MediaThumbnail(content: studio.content(id)).frame(width: 55, height: 68).clipped()
-                        Text(studio.media(id)?.title ?? id).font(.caption)
+                        MediaThumbnail(content: studio.content(id)).id(id).frame(width: 55, height: 68).clipped()
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(index == 0 ? "1 · Cover" : String(index + 1)).font(.subheadline.bold())
+                            Text(studio.media(id)?.title ?? id).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer()
+                        if post.mediaIDs.count > 1 {
+                            Menu {
+                                if index > 0 {
+                                    Button("Make cover", systemImage: "photo") { move(index, to: 0) }
+                                    Button("Move earlier", systemImage: "arrow.up") { move(index, to: index - 1) }
+                                }
+                                if index + 1 < post.mediaIDs.count {
+                                    Button("Move later", systemImage: "arrow.down") { move(index, to: index + 2) }
+                                }
+                            } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 30, height: 44) }
+                                .buttonStyle(.borderless).accessibilityLabel("Move item \(index + 1)")
+                        }
                         if studio.media(id)?.kind == "image" {
                             Button("Crop", systemImage: "crop") { crop = StudioCropRequest(content: studio.content(id), title: studio.media(id)?.title ?? "Photo", mediaIndex: index) }
                                 .labelStyle(.iconOnly).buttonStyle(.borderless).accessibilityLabel("Crop photo \(index + 1)")
                         }
-                        Button(role: .destructive) { post.mediaIDs.remove(at: index) } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                        Button(role: .destructive) { post.mediaIDs.remove(at: index) } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless).accessibilityLabel("Remove item \(index + 1)")
                     }
-                }.onMove { post.mediaIDs.move(fromOffsets: $0, toOffset: $1) }
+                }
             }
             Section {
                 StudioCountField(title: "Views", value: Binding(get: { post.views ?? 0 }, set: { post.views = $0 }))
@@ -237,7 +309,6 @@ struct StudioPostEditor: View {
         }.navigationTitle(editorTitle).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() } }
-                ToolbarItem(placement: .primaryAction) { if post.mediaIDs.count > 1 { EditButton() } }
                 ToolbarItem(placement: .cancellationAction) {
                     if onClose != nil || studio.post(post.id) == nil { Button("Cancel") { close() } }
                 }
@@ -252,13 +323,18 @@ struct StudioPostEditor: View {
             } message: {
                 Text("\(post.likes) likes · \(social.commentTotal(post.id)) comments · \(post.reposts) reposts · \(post.shares) shares · \(post.saves) saves")
             }
-            .sheet(isPresented: $picker) { StudioMediaPicker { item in post.mediaIDs.append(item.id) } }
+            .sheet(isPresented: $picker) { StudioMediaPicker(multiple: true) { item in post.mediaIDs.append(item.id) } }
+            .sheet(isPresented: $reordering) { ReorderPostMedia(mediaIDs: $post.mediaIDs) }
             .fullScreenCover(item: $crop) { request in
                 StudioImageCropper(request: request) { item, ratio in
                     guard let index = request.mediaIndex, post.mediaIDs.indices.contains(index) else { return }
                     post.mediaIDs[index] = item.id; post.aspectRatio = ratio
                 }
             }
+    }
+    private func move(_ index: Int, to destination: Int) {
+        guard post.mediaIDs.indices.contains(index), (0...post.mediaIDs.count).contains(destination) else { return }
+        post.mediaIDs.move(fromOffsets: IndexSet(integer: index), toOffset: destination)
     }
     private var editorTitle: String {
         let prefix = studio.post(post.id) == nil ? "New " : "Edit "
@@ -688,6 +764,7 @@ private struct EditProfilePage: View {
         Form {
             Toggle("Your dashboard", isOn: flag($display.showDashboard, fallback: professional))
             Toggle("Show highlights", isOn: flag($display.showHighlights, fallback: studio.showsHighlights(username)))
+            Toggle("Show note on profile", isOn: flag($display.showProfileNote, fallback: true))
             Toggle("Display category", isOn: flag($display.showCategory, fallback: true))
             Toggle("Verified", isOn: $profile.verified)
 
@@ -830,7 +907,7 @@ struct StudioHighlightEditor: View {
                 HStack { MediaThumbnail(content: studio.content(id)).frame(width: 50, height: 65).clipped(); Text(studio.media(id)?.title ?? id); Spacer(); Button(role: .destructive) { highlight.mediaIDs.remove(at: index) } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless) }
             }.onMove { highlight.mediaIDs.move(fromOffsets: $0, toOffset: $1) }
             Button("Add Media") { picker = true }
-        }.navigationTitle("Edit Highlight").toolbar { EditButton() }.sheet(isPresented: $picker) { StudioMediaPicker { highlight.mediaIDs.append($0.id) } }
+        }.navigationTitle("Edit Highlight").toolbar { EditButton() }.sheet(isPresented: $picker) { StudioMediaPicker(multiple: true) { highlight.mediaIDs.append($0.id) } }
     }
 }
 struct StudioCommentsEditor: View {
@@ -926,7 +1003,7 @@ struct StudioMediaLibrary: View {
                 }
             }
         }.navigationTitle("Media Library")
-            .sheet(isPresented: $adding) { StudioMediaPicker { _ in } }
+            .sheet(isPresented: $adding) { StudioMediaPicker(libraryOnly: true) { _ in } }
             .sheet(item: $selected) { StudioMediaEditor(item: $0) }
     }
 }
@@ -991,57 +1068,143 @@ struct ConnectionsImportScreen: View {
             }
     }
 }
+// Load one asset at a time so selection order is stable and a batch of
+// videos doesn't have to fit in memory all at once.
+enum MediaImportSource: Equatable {
+    case photo(PhotosPickerItem)
+    case file(URL)
+
+    private func load() async throws -> (Data, UTType, String) {
+        switch self {
+        case .photo(let item):
+            guard let type = item.supportedContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) }),
+                  let data = try await item.loadTransferable(type: Data.self) else {
+                throw StudioError.invalid("Unable to read this photo or video.")
+            }
+            return (data, type, "Imported media")
+        case .file(let url):
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > StreamingSave.maximumFileBytes {
+                throw StudioError.invalid("Choose a file smaller than 40 MB.")
+            }
+            let type = UTType(filenameExtension: url.pathExtension) ?? .data
+            return (try Data(contentsOf: url), type, url.lastPathComponent)
+        }
+    }
+
+    struct Result {
+        var items: [StudioMedia] = []
+        var failures: [String] = []
+        var warning: String? {
+            guard let first = failures.first else { return nil }
+            return "Added \(items.count) of \(items.count + failures.count). " + first
+        }
+    }
+
+    @MainActor static func save(_ sources: [Self], to studio: PreviewStudio, progress: (Int) -> Void) async -> Result {
+        let directory = studio.mediaDirectory
+        var result = Result()
+        for (index, source) in sources.enumerated() {
+            if Task.isCancelled { break }
+            progress(index + 1)
+            do {
+                let (data, type, title) = try await source.load()
+                try Task.checkCancellation()
+                guard studio.mediaDirectory == directory else { break }
+                let item = try await studio.importMedia(data: data, type: type, title: title)
+                result.items.append(item)
+            } catch {
+                if !Task.isCancelled { result.failures.append("Item \(index + 1). \(error.localizedDescription)") }
+            }
+            if studio.mediaDirectory != directory { break }
+        }
+        guard directory == studio.mediaDirectory else {
+            return Result(failures: ["The active save changed. Choose the media again."])
+        }
+        return result
+    }
+}
+
 struct StudioMediaPicker: View {
     var onlyImages = false
     var cropMode: StudioCropMode?
     var sendingAsReel: Binding<Bool>?
+    var multiple = false
+    var libraryOnly = false
     let selected: (StudioMedia) -> Void
     @ObservedObject private var studio = PreviewStudio.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var photo: PhotosPickerItem?
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var sources: [MediaImportSource] = []
     @State private var importing = false
-    @State private var busy = false
+    @State private var position = 0
+    @State private var picks: [StudioMedia] = []
     @State private var error: String?
     @State private var crop: StudioCropRequest?
     @State private var croppedSelection: StudioMedia?
+    private var busy: Bool { !sources.isEmpty }
+    private var batch: Bool { multiple || libraryOnly }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
                     if let sendingAsReel { Toggle("Send as Reel", isOn: sendingAsReel) }
-                    PhotosPicker(selection: $photo, matching: onlyImages ? .images : .any(of: [.images, .videos])) { Label("Import from Photos", systemImage: "photo.on.rectangle") }
-                    Button("Import from Files") { importing = true }
-                    if busy { ProgressView("Saving media…") }
-                    if let error { Text(error).font(.caption).foregroundStyle(.red) }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 6) {
-                        ForEach(studio.library.filter { !onlyImages || $0.kind == "image" }) { item in
-                            Button { choose(item) } label: {
-                                MediaThumbnail(content: studio.content(item.id)).aspectRatio(0.8, contentMode: .fit)
-                                    .overlay(alignment: .bottomLeading) { if item.kind == "video" { Image(systemName: "play.fill").padding(7) } }
-                            }.buttonStyle(.plain).accessibilityLabel(item.title)
-                        }
+                    PhotosPicker(selection: $photos, maxSelectionCount: batch ? nil : 1,
+                                 selectionBehavior: batch ? .ordered : .default,
+                                 matching: onlyImages ? .images : .any(of: [.images, .videos])) {
+                        Label("Import from Photos", systemImage: "photo.on.rectangle")
+                    }
+                    Button("Import from Files", systemImage: "folder") { importing = true }
+                    if busy {
+                        ProgressView("Saving \(position) of \(sources.count)…", value: Double(max(0, position - 1)), total: Double(sources.count))
+                    }
+                    if let error { Text(error).font(.callout).foregroundStyle(.red) }
+                    if libraryOnly {
+                        Text("Choose photos and videos together. Each file can be up to 40 MB.")
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    } else {
+                        grid
                     }
                 }.padding(16)
-            }.navigationTitle("Media").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-                .disabled(busy)
-        }.preferredColorScheme(.dark)
-            .onChange(of: photo) { _, item in
-                guard let item else { return }; busy = true
-                Task {
-                    do { guard let data = try await item.loadTransferable(type: Data.self), let type = item.supportedContentTypes.first else { throw StudioError.invalid("Unable to read this file.") }; let imported = try await studio.importMedia(data: data, type: type, title: "Imported media"); if cropMode != nil { choose(imported) } }
-                    catch { self.error = error.localizedDescription }; busy = false; photo = nil
+            }
+            .navigationTitle(libraryOnly ? "Import Media" : "Media").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) }
+                if multiple {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Add (\(picks.count))") {
+                            picks.forEach(selected)
+                            dismiss()
+                        }.disabled(busy || picks.isEmpty)
+                    }
                 }
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: onlyImages ? [.image] : [.image, .movie]) { result in
-                Task {
-                    busy = true; defer { busy = false }
-                    do {
-                        let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
-                        if let size = try url.resourceValues(forKeys: [URLResourceKey.fileSizeKey]).fileSize, size > PreviewStudio.maxFileBytes { throw StudioError.invalid("Choose a file smaller than 40 MB.") }
-                        let type = UTType(filenameExtension: url.pathExtension) ?? .data
-                        let imported = try await studio.importMedia(data: Data(contentsOf: url), type: type, title: url.lastPathComponent); if cropMode != nil { choose(imported) }
-                    } catch { self.error = error.localizedDescription }
+            .disabled(busy)
+        }.preferredColorScheme(.dark).interactiveDismissDisabled(busy)
+            .onChange(of: photos) { _, items in
+                if !items.isEmpty { sources = items.map(MediaImportSource.photo) }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: onlyImages ? [.image] : [.image, .movie],
+                          allowsMultipleSelection: batch) { result in
+                do { sources = try result.get().map(MediaImportSource.file) }
+                catch { self.error = error.localizedDescription }
+            }
+            .task(id: sources) {
+                guard !sources.isEmpty else { return }
+                error = nil
+                let result = await MediaImportSource.save(sources, to: studio) { position = $0 }
+                guard !Task.isCancelled else { return }
+                photos = []
+                sources = []
+                error = result.warning
+                if libraryOnly {
+                    if error == nil { dismiss() }
+                } else if multiple {
+                    picks.append(contentsOf: result.items)
+                } else if cropMode != nil, let item = result.items.first {
+                    choose(item)
                 }
             }
             .fullScreenCover(item: $crop, onDismiss: {
@@ -1050,8 +1213,32 @@ struct StudioMediaPicker: View {
                 StudioImageCropper(request: request, mode: cropMode ?? .post) { item, _ in croppedSelection = item }
             }
     }
+    private var grid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 6) {
+            ForEach(studio.library.reversed().filter { !onlyImages || $0.kind == "image" }) { item in
+                let index = picks.firstIndex { $0.id == item.id }
+                Button { choose(item) } label: {
+                    Rectangle().fill(Palette.field).aspectRatio(0.8, contentMode: .fit)
+                        .overlay { MediaThumbnail(content: studio.content(item.id)) }.clipped()
+                        .overlay(alignment: .bottomLeading) { if item.kind == "video" { Image(systemName: "play.fill").padding(7).shadow(radius: 2) } }
+                        .overlay(alignment: .topTrailing) {
+                            if multiple {
+                                Circle().fill(index == nil ? .black.opacity(0.25) : Palette.actionBlue)
+                                    .frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white))
+                                    .overlay { if let index { Text(String(index + 1)).font(.caption.bold()) } }.padding(5)
+                            }
+                        }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(item.title)
+                    .accessibilityValue(index.map { "Selected, position \($0 + 1)" } ?? "")
+                    .accessibilityAddTraits(index == nil ? [] : .isSelected)
+            }
+        }
+    }
     private func choose(_ item: StudioMedia) {
-        if cropMode != nil && item.kind == "image" {
+        if multiple {
+            if let index = picks.firstIndex(where: { $0.id == item.id }) { picks.remove(at: index) }
+            else { picks.append(item) }
+        } else if cropMode != nil && item.kind == "image" {
             crop = StudioCropRequest(content: studio.content(item.id), title: item.title)
         } else { selected(item); dismiss() }
     }

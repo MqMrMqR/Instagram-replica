@@ -43,7 +43,7 @@ struct PublicProfileScreen: View {
                             let note = social.note(for: username)
                             let picture = avatar.frame(width: 86, height: 86)
                                 .previewZoomSource(username, in: storySpace, disabled: reduceMotion)
-                            if note.isEmpty {
+                            if note.isEmpty || !studio.showsProfileNote(username) {
                                 picture.frame(height: 98, alignment: .bottom)
                             } else {
                                 picture.profileNote(note: note, isOwn: false) { selectedNote = social.selectNote(username) }
