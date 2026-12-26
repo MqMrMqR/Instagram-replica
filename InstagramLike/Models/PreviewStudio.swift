@@ -42,6 +42,7 @@ struct StudioFriendship: Codable, Equatable {
     var addedMeToCloseFriends = false
 }
 struct ProfileDisplayOptions: Codable, Equatable {
+    var showProfileNote: Bool?
     var showDashboard: Bool?
     var showCategory: Bool?
     var showHighlights: Bool?
@@ -243,7 +244,7 @@ enum StudioError: LocalizedError {
 
 @MainActor final class PreviewStudio: ObservableObject {
     static let shared = PreviewStudio()
-    static let maxFileBytes = 40_000_000
+    nonisolated static let maxFileBytes = StreamingSave.maximumFileBytes
     @Published private(set) var state = StudioState()
     let removedPostIDs = PassthroughSubject<Set<Int>, Never>()
     @Published private var selectedViewer = PublicProfile.owner.username
@@ -385,6 +386,18 @@ enum StudioError: LocalizedError {
         return AccountPreferences(hasStory: [DemoIdentity.orbit.handle, DemoIdentity.melody.handle].contains(username), followers: [owner])
     }
 
+    func showsProfileNote(_ username: String) -> Bool {
+        state.preferences[username]?.display?.showProfileNote ?? true
+    }
+    func toggleProfileNote(_ username: String) {
+        var updated = state
+        var prefs = updated.preferences[username] ?? Self.demoPreferences(username)
+        var display = prefs.display ?? ProfileDisplayOptions()
+        display.showProfileNote = !showsProfileNote(username)
+        prefs.display = display
+        updated.preferences[username] = prefs
+        if saveArchive(updated, name: "studio.json") { state = updated }
+    }
     func preferences(_ username: String) -> AccountPreferences {
         guard state.enabled else { return Self.demoPreferences(username) }
         return state.preferences[username] ?? AccountPreferences(hasStory: [DemoIdentity.orbit.handle, DemoIdentity.melody.handle].contains(username))
@@ -912,6 +925,7 @@ enum StudioError: LocalizedError {
         return GalleryOrder.newestFirst(matches, by: \.publishedAt)
     }
     func importMedia(data: Data, type: UTType, title: String) async throws -> StudioMedia {
+        guard state.media.count < 1_000 else { throw StudioError.invalid("The media library has reached its 1,000 item limit.") }
         guard !data.isEmpty, data.count <= Self.maxFileBytes else { throw StudioError.invalid("Choose a file smaller than 40 MB.") }
         let video = type.conforms(to: .movie)
         guard video || type.conforms(to: .image) else { throw StudioError.invalid("This file is not an image or video.") }
@@ -935,12 +949,18 @@ enum StudioError: LocalizedError {
                 }
             } else if UIImage(data: data) == nil { throw StudioError.invalid("Unable to read this image.") }
         } catch { try? FileManager.default.removeItem(at: url); throw error }
-        guard directory == mediaDirectory else {
+        var updated = state
+        updated.media.append(item)
+        guard directory == mediaDirectory, !Task.isCancelled, updated.media.count <= 1_000,
+              saveArchive(updated, name: "studio.json") else {
             try? FileManager.default.removeItem(at: url)
             if let poster = item.poster { try? FileManager.default.removeItem(at: directory.appendingPathComponent(poster)) }
-            throw StudioError.invalid("The active save changed. Import this media again.")
+            try Task.checkCancellation()
+            if directory != mediaDirectory { throw StudioError.invalid("The active save changed. Import this media again.") }
+            throw StudioError.invalid(errorMessage ?? "Unable to save media to the library.")
         }
-        state.media.append(item); persist(); return item
+        state = updated
+        return item
     }
     func posterURL(for url: URL) -> URL? {
         guard let item = state.media.first(where: { $0.reference == url.lastPathComponent }), let poster = item.poster else { return nil }
