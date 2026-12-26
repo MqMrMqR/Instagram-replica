@@ -9,6 +9,10 @@ SwiftUI · iPhone · iOS 17+ · [MIT for source code](#license)
 - **iOS Simulator** — [Open the SwiftUI project in Xcode](#try-it) and run it on a simulated iPhone with iOS 17 or later.
 - **iPhone** — Sign the unsigned IPA with your own Apple development credentials before installing it. [Updating an existing installation?](#updating-on-iphone)
 
+### Make an Instagram mockup offline
+
+For a SwiftUI prototype or a fake Instagram profile with fictional data, create two local accounts and switch between them to preview the same post. You can build a mock feed, test a carousel, or rehearse a DM exchange on one iPhone. Changes stay on the device. The app is independent of Instagram and Meta.
+
 [![15-second demo of the floating dock, Notes map, post counts and account switching](Preview/Demo.webp)](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4)
 
 [15-second demo](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4) · [iPhone tour with captions](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/iPhone-tour.mp4) · [Run in Simulator](#try-it)
@@ -75,6 +79,16 @@ For a physical device, use your own development team and a unique bundle identif
 | Notes map | Search for a city by name, enter coordinates such as `24.7, 46.7`, or tap the map to place a pin. |
 | Creator dashboard | Tap the settings gear to edit simulated statistics and apply follower-based presets. |
 | Settings | Search for controls, change profile counts, edit notes and conversations, import media or restore a backup. |
+
+### Create a photo and video carousel
+
+1. Tap **+** to open **New post**. Select **Reel** only when you want to create a Reel.
+2. Choose photos and videos together from Photos or Files. Numbered circles show the selection order. In the media picker, tap **Add** and then **Next**. To import files without creating a post, use **Settings → Media Library → Import Media**.
+3. In a new or existing post, tap **Reorder media** and drag the handles. The first item becomes the cover. You can also use the arrows beside any item to move it or make it the cover. Tap **Done** and save the post.
+
+### Show or hide the profile note
+
+Tap the blue wave next to the profile menu to hide the note above your photo. Tap again to bring it back. This preference applies to the selected profile and survives backup and restore. The note stays available in Messages and on the Notes map.
 
 ### Post order and refresh
 
