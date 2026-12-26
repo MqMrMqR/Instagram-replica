@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 // Exercise the same account selection, persistence and restore paths as the app.
 @main
@@ -17,6 +18,32 @@ struct SimulatorTests {
         studio.migrateSamples()
         let author = accounts.current
         let viewer = PublicProfile(username: "reader", name: "Reader", source: "Local customization")
+        let note = social.note(for: author.username)
+        precondition(studio.showsProfileNote(author.username))
+        studio.toggleProfileNote(author.username)
+        precondition(!studio.showsProfileNote(author.username) && studio.showsProfileNote(viewer.username))
+        precondition(social.note(for: author.username) == note)
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10))
+        let image = renderer.pngData { context in context.fill(CGRect(x: 0, y: 0, width: 10, height: 10)) }
+        let files = ["one.png", "invalid.png", "two.png"].map { root.appendingPathComponent($0) }
+        try image.write(to: files[0])
+        try Data("invalid".utf8).write(to: files[1])
+        try image.write(to: files[2])
+        var steps: [Int] = []
+        let result = await MediaImportSource.save(files.map(MediaImportSource.file), to: studio) { steps.append($0) }
+        precondition(steps == [1, 2, 3] && result.failures.count == 1)
+        precondition(result.items.map(\.title) == ["one.png", "two.png"])
+        let images = result.items.map(\.id)
+        var order = PostMediaOrder([images[0], "clip0", images[1], images[0]])
+        precondition(Set(order.entries.map(\.id)).count == 4)
+        order.move(IndexSet(integer: 1), to: 0)
+        order.move(IndexSet(integer: 1), to: 3)
+        precondition(order.ids == ["clip0", images[1], images[0], images[0]])
+        var carousel = StudioPost.draft(.post, author: author.username)
+        carousel.mediaIDs = order.ids
+        precondition(carousel.type == "post" && carousel.placements == ["home", "profile"])
+        precondition(studio.save(carousel))
         let id = studio.nextPostID()
         var post = StudioPost(id: id, username: author.username, placements: Set(StudioPost.locations), closeFriendsOnly: true)
         precondition(studio.save(post))
@@ -38,6 +65,7 @@ struct SimulatorTests {
         precondition(social.commentTotal(1) == 7)
 
         accounts.select(viewer)
+        precondition(studio.visiblePost(carousel.id) != nil)
         func checkAudience(_ visible: Bool) {
             for location in StudioPost.locations {
                 precondition(studio.posts(at: location).contains { $0.id == id } == visible, location)
@@ -81,6 +109,8 @@ struct SimulatorTests {
         studio.removePost(id)
         precondition(social.comments[String(id)] == nil)
         try await studio.restoreSave(backup, accounts: accounts, social: social)
+        precondition(!studio.showsProfileNote(author.username) && studio.showsProfileNote(viewer.username))
+        precondition(studio.post(carousel.id)?.mediaIDs == order.ids)
         precondition(social.commentTotal(id) == 1 && social.commentList(for: id)[0].isLiked(by: author.username))
         studio.removePost(id)
         accounts.select(viewer)
@@ -88,6 +118,9 @@ struct SimulatorTests {
         let reloaded = PreviewStudio(root: root, defaults: defaults)
         let profiles = AccountStore(defaults: defaults, studio: reloaded)
         let chats = PreviewSocialStore(defaults: defaults, studio: reloaded, accounts: profiles)
+        precondition(reloaded.post(carousel.id)?.mediaIDs == order.ids && !reloaded.showsProfileNote(author.username))
+        reloaded.toggleProfileNote(author.username)
+        precondition(reloaded.showsProfileNote(author.username))
         precondition(profiles.current.username == viewer.username && chats.comments[String(id)] == nil)
         let next = reloaded.nextPostID()
         precondition(next != id && reloaded.save(StudioPost(id: next, username: viewer.username)))
