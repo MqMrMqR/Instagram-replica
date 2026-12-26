@@ -20,7 +20,7 @@ struct StoryViewerScreen: View {
     @State private var seek: MediaSeek?
     @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.22, bounce: 0.08))) private var pull: CGFloat = 0
     @State private var muted = true
-    @State private var draft = ""
+    @State private var drafts: [String: String] = [:]
     @State private var liked: Set<String> = []
     @State private var panel: String?
     @State private var shared = false
@@ -46,13 +46,19 @@ struct StoryViewerScreen: View {
         return SampleMedia.story(username: story.username + story.subtitle, page: page)
     }
     private var storyKey: String { "\(story.id):\(page)" }
+    private var draftKey: String { "\(accounts.current.username):\(storyKey)" }
     private var video: Bool { if case .localVideo = content { return true }; return false }
     private var canAdvance: Bool {
         scenePhase == .active && !holding && !replying && pull == 0 && panel == nil && !shared && !showProfile
     }
+    private var storyPost: StudioPost? {
+        guard !story.insetMedia, story.mediaIDs.indices.contains(page) else { return nil }
+        return studio.posts(at: "story", username: story.username).first {
+            $0.mediaIDs.contains(story.mediaIDs[page]) && ($0.closeFriendsOnly ?? false) == story.closeFriends
+        }
+    }
     private var storyTime: String {
-        guard story.mediaIDs.indices.contains(page),
-              let post = studio.posts(at: "story", username: story.username).first(where: { $0.mediaIDs.contains(story.mediaIDs[page]) }) else {
+        guard let post = storyPost else {
             return story.insetMedia ? "October 13" : "22h"
         }
         if let date = post.publishedAt, (post.dateStyle == nil || post.dateStyle == "relative"), date.timeIntervalSinceNow <= 0 {
@@ -85,7 +91,7 @@ struct StoryViewerScreen: View {
                 if progress >= 1 { advance() } else { progress += 0.05 / SampleMedia.duration(of: content) }
             }
             .fullScreenCover(isPresented: $shared) {
-                PreviewShareSheet(post: DemoPost(id: 0, username: story.username, location: story.subtitle, caption: "Story", likes: 0, media: content))
+                PreviewShareSheet(post: DemoPost(id: storyPost?.id ?? 0, username: story.username, location: story.subtitle, caption: "Story", likes: 0, media: content, closeFriendsOnly: story.closeFriends))
             }
             .fullScreenCover(isPresented: $showProfile) { LocalProfileHost(username: story.username) }
             .sheet(isPresented: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
@@ -191,13 +197,16 @@ struct StoryViewerScreen: View {
         }.padding(.horizontal, 62)
     }
     private var replyBar: some View {
-        HStack(spacing: 13) {
+        let key = draftKey
+        let text = Binding(get: { drafts[key] ?? "" }, set: { drafts[key] = $0 })
+        let empty = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 13) {
             HStack {
-                TextField("Send message…", text: $draft).font(.system(size: 16)).focused($replying).submitLabel(.send).onSubmit { sendReply(draft) }
+                TextField("Send message…", text: text).id(key).font(.system(size: 16)).focused($replying).submitLabel(.send).onSubmit { sendDraft(key) }
                 if replying {
-                    Button { if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { panel = "Voice reply" } else { sendReply(draft) } } label: {
-                        InstagramIcon(symbol: draft.isEmpty ? "mic" : "paperplane.fill", size: 24)
-                    }.buttonStyle(.plain).accessibilityLabel(draft.isEmpty ? "Voice reply preview" : "Send story reply locally")
+                    Button { if empty { panel = "Voice reply" } else { sendDraft(key) } } label: {
+                        InstagramIcon(symbol: empty ? "mic" : "paperplane.fill", size: 24)
+                    }.buttonStyle(.plain).accessibilityLabel(empty ? "Voice reply preview" : "Send story reply locally")
                 }
             }.padding(.horizontal, 19).frame(minHeight: 44).overlay(Capsule().stroke(.white.opacity(0.4), lineWidth: 1))
             if !replying {
@@ -208,11 +217,16 @@ struct StoryViewerScreen: View {
             }
         }
     }
+    private func sendDraft(_ key: String) {
+        guard key == draftKey, let text = drafts[key], !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        sendReply(text)
+        drafts[key] = nil
+    }
     private func sendReply(_ text: String) {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         social.send(value, to: story.username, replyTo: "Story preview · \(story.username)")
-        draft = ""; replying = false; feedback = "Reply saved locally"
+        replying = false; feedback = "Reply saved locally"
     }
     private func advance() {
         if page + 1 < story.count { page += 1; progress = 0 }

@@ -60,6 +60,7 @@ struct DashboardScreen: View {
 struct InsightsScreen: View {
     let username: String
     @EnvironmentObject private var accounts: AccountStore
+    @EnvironmentObject private var social: PreviewSocialStore
     @ObservedObject private var studio = PreviewStudio.shared
     @State private var tab = "Overview"
     @State private var period = 30
@@ -76,7 +77,11 @@ struct InsightsScreen: View {
         studio.preferences(username).dashboard ?? .initial(followers: studio.followerNumber(username, accounts: accounts), posts: studio.posts(at: "profile", username: username))
     }
     private var posts: [StudioPost] {
-        let visible = studio.state.posts.filter { studio.state.showSamples || $0.isSample != true }
+        let visible = studio.visiblePosts.map { post in
+            var item = post
+            if !item.usesCustomCommentCount { item.comments = social.automaticCommentCount(for: post) }
+            return item
+        }
         return report.contentPosts(visible, username: username, type: contentType, sort: sort, period: contentPeriod)
     }
     var body: some View {

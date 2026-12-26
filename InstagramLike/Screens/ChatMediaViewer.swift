@@ -17,7 +17,7 @@ struct ChatMediaViewer: View {
     @State private var attachmentSaved = false
     @State private var attachmentReposted = false
     private var owner: String { accounts.current.username }
-    private var sharedPost: StudioPost? { message.sharedContent?.postID.flatMap { studio.post($0) } }
+    private var sharedPost: StudioPost? { message.sharedContent?.postID.flatMap { studio.visiblePost($0) } }
     private var liked: Bool { sharedPost.map { $0.likedBy?.contains(owner) == true } ?? attachmentLiked }
     private var saved: Bool { sharedPost.map { studio.isSaved($0.id, by: owner) } ?? attachmentSaved }
     private var reposted: Bool { sharedPost.map { $0.repostedBy?.contains(owner) == true } ?? attachmentReposted }
@@ -35,10 +35,7 @@ struct ChatMediaViewer: View {
     private var sender: String { message.outgoing ? accounts.current.name : accounts.profile(for: username)?.name ?? PreviewContact.find(username).name }
     private var content: MediaContent { ConversationMediaItem(message: message, originalIndex: originalIndex).content }
     private var post: DemoPost {
-        if let id = message.sharedContent?.postID {
-            if let custom = studio.post(id) { return studio.demo(custom) }
-            if let sample = DemoContent.posts.first(where: { $0.id == id }) { return sample }
-        }
+        if let sharedPost { return studio.demo(sharedPost) }
         return DemoPost(id: message.sharedContent?.postID ?? 50_000 + originalIndex, username: message.sharedContent?.authorUsername ?? username,
             location: "Original audio", caption: message.sharedContent?.caption ?? "", likes: 0, media: content)
     }

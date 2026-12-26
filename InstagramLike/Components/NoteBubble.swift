@@ -230,7 +230,6 @@ struct InboxNoteRail: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 22) {
                 tile(owner)
-                ForEach(friends, id: \.self) { username in tile(username) }
                 Button(action: openMap) {
                     VStack(spacing: 5) {
                         if let mapSpace {
@@ -239,6 +238,7 @@ struct InboxNoteRail: View {
                         Text("Map").font(.system(size: 12))
                     }.frame(width: 96).contentShape(Rectangle())
                 }.padding(.top, 30).buttonStyle(SubtlePressStyle()).accessibilityLabel("Map and notes")
+                ForEach(friends, id: \.self) { username in tile(username) }
             }.padding(.horizontal, 13).frame(height: 150, alignment: .top).padding(.top, 16)
         }
         .frame(height: 171, alignment: .top)

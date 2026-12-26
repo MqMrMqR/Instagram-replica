@@ -77,9 +77,12 @@ struct PreviewComment: Identifiable, Codable {
     var username: String
     var text: String
     var likes: Int = 0
+    // Legacy archives stored only one viewer's heart.
     var liked = false
+    var likedBy: Set<String>?
     var age = "10w"
     var pinned: Bool?
+    func isLiked(by username: String) -> Bool { likedBy?.contains(username) == true }
 }
 struct ConversationState: Codable, Equatable {
     var unread: Bool?
@@ -110,6 +113,7 @@ enum ChatScrollMetrics {
     private var owner: String
     private var savedInboxes: [String: SavedInbox] = [:]
     private var selectionObserver: AnyCancellable?
+    private var removalObserver: AnyCancellable?
     private let key = "instagramlike.local-interactions.v1"
     init(defaults: UserDefaults = .standard, studio: PreviewStudio? = nil, accounts: AccountStore? = nil) {
         self.studio = studio ?? PreviewStudio.shared
@@ -117,7 +121,8 @@ enum ChatScrollMetrics {
         do {
             if let saved = try self.studio.loadArchive(SocialArchive.self, name: "social.json") {
                 apply(saved, owner: owner)
-                if saved.inboxes?.contains(where: { savedInboxes[$0.key]?.notes != $0.value.notes }) == true {
+                if saved.comments.values.contains(where: { $0.contains(where: \.liked) }) ||
+                    saved.inboxes?.contains(where: { savedInboxes[$0.key]?.notes != $0.value.notes }) == true {
                     persist()
                 }
             } else {
@@ -140,6 +145,13 @@ enum ChatScrollMetrics {
         }
         selectionObserver = accounts?.$selectedUsername.sink { [weak self] username in
             self?.switchInbox(to: username)
+        }
+        removalObserver = self.studio.removedPostIDs.sink { [weak self] ids in
+            guard let self else { return }
+            let keys = ids.map(String.init).filter { self.comments[$0] != nil }
+            guard !keys.isEmpty else { return }
+            for key in keys { self.comments[key] = nil }
+            self.persist()
         }
     }
 
@@ -249,6 +261,27 @@ enum ChatScrollMetrics {
             PreviewMessage(text: DemoIdentity.reply, outgoing: true)
         ]
     }
+    // Hide inaccessible previews without overwriting the conversation when a
+    // message is edited or a viewer is later added back to Close Friends.
+    func displayMessage(_ message: PreviewMessage) -> PreviewMessage {
+        displayMessage(message, visible: { studio.visiblePost($0) != nil })
+    }
+    private func displayMessage(_ message: PreviewMessage, visible: (Int) -> Bool) -> PreviewMessage {
+        guard let id = message.sharedContent?.postID, id > 0, !visible(id) else { return message }
+        // Older forwarded chat attachments have a synthetic ID, not a feed item.
+        if (50_000..<100_000).contains(id), studio.post(id) == nil { return message }
+        var placeholder = message
+        placeholder.attachment = nil
+        placeholder.sharedContent = nil
+        placeholder.text = "Post unavailable"
+        return placeholder
+    }
+    func displayMessages(for username: String) -> [PreviewMessage] {
+        let list = messages(for: username)
+        guard list.contains(where: { $0.sharedContent?.postID != nil }) else { return list }
+        let ids = Set(studio.visiblePosts.map(\.id))
+        return list.map { displayMessage($0, visible: ids.contains) }
+    }
     func prepareConversation(_ username: String) {
         if conversations[username] == nil { conversations[username] = messages(for: username) }
         var settings = inbox[username] ?? ConversationState()
@@ -288,11 +321,16 @@ enum ChatScrollMetrics {
         storeNewMessages(list, username: username)
     }
     func sharePost(_ post: DemoPost, to username: String) {
-        var list = messages(for: username)
         let custom = studio.post(post.id)
+        if post.closeFriendsOnly || custom?.closeFriendsOnly == true {
+            let author = custom?.username ?? post.username
+            guard studio.canViewCloseFriends(of: author, as: owner),
+                  studio.canViewCloseFriends(of: author, as: username) else { return }
+        }
+        var list = messages(for: username)
         list.append(PreviewMessage(text: "Shared post by @" + post.username, outgoing: !isIncoming(username), attachment: { if case .localVideo = post.media { return "reel" }; return "post" }(),
             sharedContent: SharedChatContent(authorUsername: post.username, mediaIndex: post.id % 2, caption: post.caption,
-                mediaID: custom?.mediaIDs.first ?? studio.mediaID(for: post.media), postID: post.id)))
+                mediaID: studio.mediaID(for: post.media) ?? custom?.mediaIDs.first, postID: custom?.id)))
         storeNewMessages(list, username: username)
     }
     private func storeNewMessages(_ list: [PreviewMessage], username: String) {
@@ -401,7 +439,10 @@ enum ChatScrollMetrics {
         loadInbox(archives[owner] ?? SavedInbox())
         for key in Array(comments.keys) {
             var list = comments[key] ?? []
-            for index in list.indices where list[index].username == old { list[index].username = new }
+            for index in list.indices {
+                if list[index].username == old { list[index].username = new }
+                if list[index].likedBy?.remove(old) != nil { list[index].likedBy?.insert(new) }
+            }
             comments[key] = list
         }
         persist()
@@ -415,8 +456,9 @@ enum ChatScrollMetrics {
 
     func apply(_ archive: SocialArchive, owner: String) {
         self.owner = owner
-        comments = archive.comments
-        savedInboxes = archive.scoped(to: owner).inboxes ?? [:]
+        let scoped = archive.scoped(to: owner)
+        comments = scoped.comments
+        savedInboxes = scoped.inboxes ?? [:]
         loadInbox(savedInboxes[owner] ?? SavedInbox())
     }
 
@@ -427,21 +469,29 @@ enum ChatScrollMetrics {
         conversations[username] = list; persist()
     }
     func commentTotal(_ post: Int, configured: Int? = nil) -> Int {
-        if let configured { return configured }
-        return studio.post(post)?.comments ?? commentList(for: post).count
+        if let value = studio.post(post) {
+            return value.usesCustomCommentCount ? value.comments : automaticCommentCount(for: value)
+        }
+        return configured ?? commentList(for: post).count
+    }
+    func automaticCommentCount(for post: StudioPost) -> Int {
+        comments[String(post.id)]?.count ?? (post.isSample == true ? Self.sampleComments.count : 0)
     }
     func commentList(for post: Int) -> [PreviewComment] {
         if let stored = comments[String(post)] { return stored }
-        if let value = studio.post(post), value.isSample != true { return [] }
-        return [
-            PreviewComment(username: DemoIdentity.comet.handle, text: "Angel", likes: 2),
-            PreviewComment(username: DemoIdentity.fern.handle, text: "❤️", likes: 1),
-            PreviewComment(username: DemoIdentity.indigo.handle, text: "❤️❤️❤️", likes: 1, age: "9w"),
-            PreviewComment(username: DemoIdentity.lagoon.handle, text: "Perfection ❤️", likes: 17),
-            PreviewComment(username: DemoIdentity.mist.handle, text: "Love this ❤️", likes: 1),
-            PreviewComment(username: DemoIdentity.nova.handle, text: "so beautiful ✨", likes: 1, age: "3w")
-        ]
+        if let value = studio.post(post) {
+            if value.isSample != true { return [] }
+        } else if post >= 100_000 { return [] }
+        return Self.sampleComments
     }
+    private static let sampleComments = [
+        PreviewComment(username: DemoIdentity.comet.handle, text: "Angel", likes: 2),
+        PreviewComment(username: DemoIdentity.fern.handle, text: "❤️", likes: 1),
+        PreviewComment(username: DemoIdentity.indigo.handle, text: "❤️❤️❤️", likes: 1, age: "9w"),
+        PreviewComment(username: DemoIdentity.lagoon.handle, text: "Perfection ❤️", likes: 17),
+        PreviewComment(username: DemoIdentity.mist.handle, text: "Love this ❤️", likes: 1),
+        PreviewComment(username: DemoIdentity.nova.handle, text: "so beautiful ✨", likes: 1, age: "3w")
+    ]
     func addComment(_ text: String, post: Int, username: String) {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
@@ -451,7 +501,12 @@ enum ChatScrollMetrics {
     func likeComment(_ id: UUID, post: Int) {
         var list = commentList(for: post)
         guard let index = list.firstIndex(where: { $0.id == id }) else { return }
-        list[index].liked.toggle(); list[index].likes = max(0, list[index].likes + (list[index].liked ? 1 : -1))
+        var viewers = list[index].likedBy ?? []
+        let added = viewers.insert(owner).inserted
+        if !added { viewers.remove(owner) }
+        list[index].likedBy = viewers.isEmpty ? nil : viewers
+        let count = list[index].likes
+        list[index].likes = max(viewers.count, added ? min(count, Int.max - 1) + 1 : count - 1)
         comments[String(post)] = list; persist()
     }
     func replaceComments(_ values: [PreviewComment], post: Int) { comments[String(post)] = values; persist() }

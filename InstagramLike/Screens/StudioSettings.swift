@@ -85,7 +85,8 @@ struct StudioSettingsScreen: View {
                         do {
                             try await studio.makeRecoveryCopy(accounts: accounts, social: social)
                             if target == "Messages" { social.resetMessages() }
-                            else { studio.resetFeed(); social.resetFeedComments() }
+                            else if studio.resetFeed() { social.resetFeedComments() }
+                            else { message = studio.errorMessage ?? "Could not reset the feed." }
                         } catch { message = error.localizedDescription }
                         backupBusy = false
                     }
@@ -140,6 +141,7 @@ struct StudioPostList: View {
 struct StudioPostEditor: View {
     @ObservedObject private var studio = PreviewStudio.shared
     @EnvironmentObject private var accounts: AccountStore
+    @EnvironmentObject private var social: PreviewSocialStore
     @Environment(\.dismiss) private var dismiss
     @State private var post: StudioPost
     @State private var savedPost = false
@@ -186,9 +188,20 @@ struct StudioPostEditor: View {
                 StudioCountField(title: "Reposts", value: $post.reposts)
                 StudioCountField(title: "Shares", value: $post.shares)
                 StudioCountField(title: "Saves", value: $post.saves)
-                StudioCountField(title: "Comment Count", value: $post.comments)
+                Toggle("Override Comment Count", isOn: Binding(
+                    get: { post.usesCustomCommentCount },
+                    set: { enabled in
+                        if enabled { post.comments = social.automaticCommentCount(for: post) }
+                        post.overrideCommentCount = enabled
+                    }
+                ))
+                if post.usesCustomCommentCount {
+                    StudioCountField(title: "Comment Count", value: $post.comments)
+                } else {
+                    LabeledContent("Automatic Count", value: String(social.automaticCommentCount(for: post)))
+                }
                 NavigationLink("Comments") { StudioCommentsEditor(post: post.id) }
-            } header: { Text("Statistics") } footer: { Text("Comment Count is independent of the comments you write. Only entries in Comments are displayed in the list.") }
+            } header: { Text("Statistics") } footer: { Text("The count follows the comments on this post. Turn on the override to display a fixed number, including zero.") }
             Section("People on This Post") {
                 NavigationLink { StudioEngagementAccounts(title: "Liked By", usernames: optionalList($post.likedBy)) } label: { LabeledContent("Liked By", value: String(post.likedBy?.count ?? 0)) }
                 NavigationLink { StudioEngagementAccounts(title: "Reposted By", usernames: optionalList($post.repostedBy)) } label: { LabeledContent("Reposted By", value: String(post.repostedBy?.count ?? 0)) }
@@ -237,7 +250,7 @@ struct StudioPostEditor: View {
             .alert("Saved", isPresented: $savedPost) {
                 Button("Done") { close() }
             } message: {
-                Text("\(post.likes) likes · \(post.comments) comments · \(post.reposts) reposts · \(post.shares) shares · \(post.saves) saves")
+                Text("\(post.likes) likes · \(social.commentTotal(post.id)) comments · \(post.reposts) reposts · \(post.shares) shares · \(post.saves) saves")
             }
             .sheet(isPresented: $picker) { StudioMediaPicker { item in post.mediaIDs.append(item.id) } }
             .fullScreenCover(item: $crop) { request in

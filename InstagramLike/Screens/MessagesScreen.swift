@@ -52,7 +52,7 @@ struct MessagesScreen: View {
 
     private func matchingMessage(_ username: String) -> PreviewMessage? {
         guard !term.isEmpty else { return nil }
-        return social.conversations[username]?.last { $0.text.localizedCaseInsensitiveContains(term) }
+        return social.conversations[username]?.lazy.map(social.displayMessage).last { $0.text.localizedCaseInsensitiveContains(term) }
     }
 
     var body: some View {
@@ -260,7 +260,7 @@ struct MessagesScreen: View {
     private func row(_ contact: PreviewContact, unread: Bool) -> some View {
         let profile = accounts.profile(for: contact.username)
         let chat = social.conversations[contact.username]
-        let lastMessage = matchingMessage(contact.username) ?? chat?.last
+        let lastMessage = matchingMessage(contact.username) ?? chat?.last.map(social.displayMessage)
         let fallback = social.usesSampleInbox && chat == nil && PreviewContact.examples.contains(where: { $0.username == contact.username })
             ? contact.subtitle : "Start a conversation"
         return HStack(spacing: 12) {

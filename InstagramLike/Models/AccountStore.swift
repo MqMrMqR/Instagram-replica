@@ -51,6 +51,7 @@ final class AccountStore: ObservableObject {
         } catch { self.studio.markArchiveUnreadable("accounts.json", error: error) }
         self.studio.migrateRelationships(owner: selectedUsername)
         self.studio.migrateActivity(owner: selectedUsername, profiles: profiles)
+        self.studio.observeViewer($selectedUsername)
     }
     func profile(for input: String) -> PublicProfile? {
         let name = Self.normalized(input)

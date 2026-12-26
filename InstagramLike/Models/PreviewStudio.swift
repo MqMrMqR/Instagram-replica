@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import CryptoKit
 import Darwin
 import AVFoundation
@@ -81,6 +82,11 @@ struct StudioPost: Codable, Identifiable, Equatable {
     var placements: Set<String> = ["home", "profile"]
     var likes = 0
     var comments = 0
+    var overrideCommentCount: Bool?
+    var usesCustomCommentCount: Bool {
+        // Older demo posts shipped with six comments. Keep other positive edits.
+        overrideCommentCount ?? (comments > 0 && !(isSample == true && comments == 6))
+    }
     var reposts = 0
     var shares = 0
     var saves = 0
@@ -194,8 +200,18 @@ struct SocialArchive: Codable {
     ]
 
     func scoped(to owner: String) -> SocialArchive {
+        var archive = self
+        // Old saves cannot identify the liker. Attribute the one existing
+        // heart to the selected account once, without changing the total.
+        for (key, list) in comments where list.contains(where: \.liked) {
+            archive.comments[key] = list.map { comment in
+                var value = comment
+                if value.liked && value.likedBy == nil { value.likedBy = [owner] }
+                value.liked = false
+                return value
+            }
+        }
         if let inboxes {
-            var archive = self
             for (account, inbox) in inboxes where inbox.usesSamples {
                 for (name, digest) in Self.legacyNoteDigests {
                     guard inbox.noteDetails?[name] == nil, let text = inbox.notes[name] else { continue }
@@ -208,7 +224,7 @@ struct SocialArchive: Codable {
         let samples = owner == PublicProfile.owner.username
         let migrated = SavedInbox(conversations: conversations, incomingMode: incomingMode, inbox: inbox ?? [:],
                                   messagesReset: messagesReset ?? false, usesSamples: samples, notes: samples ? Self.sampleNotes : [:])
-        return SocialArchive(conversations: [:], comments: comments, incomingMode: [:], inboxes: [owner: migrated])
+        return SocialArchive(conversations: [:], comments: archive.comments, incomingMode: [:], inboxes: [owner: migrated])
     }
 }
 struct StudioBackup: Codable {
@@ -229,6 +245,13 @@ enum StudioError: LocalizedError {
     static let shared = PreviewStudio()
     static let maxFileBytes = 40_000_000
     @Published private(set) var state = StudioState()
+    let removedPostIDs = PassthroughSubject<Set<Int>, Never>()
+    @Published private var selectedViewer = PublicProfile.owner.username
+    private var viewer: String { state.enabled ? selectedViewer : PublicProfile.owner.username }
+
+    func observeViewer(_ selection: Published<String>.Publisher) {
+        selection.removeDuplicates().assign(to: &$selectedViewer)
+    }
     // With customization turned off, interaction with sample posts stays temporary.
     @Published private var sampleReactions: [Int: StudioPost] = [:]
     @Published private var sampleBookmarks: [String: [Int]] = [:]
@@ -413,8 +436,11 @@ enum StudioError: LocalizedError {
     }
     func storyEnabled(_ username: String) -> Bool {
         let prefs = preferences(username)
-        if state.samplesMigrated == true && mediaIDs(for: username, location: "story").isEmpty { return false }
-        return prefs.storyCustomized == true ? prefs.hasStory : (prefs.hasStory || !mediaIDs(for: username, location: "story").isEmpty)
+        if prefs.storyCustomized == true && !prefs.hasStory { return false }
+        if !mediaIDs(for: username, location: "story").isEmpty { return true }
+        guard state.samplesMigrated != true, prefs.hasStory,
+              !publishedPosts.contains(where: { $0.username == username && $0.placements.contains("story") }) else { return false }
+        return !prefs.closeStory || canViewCloseFriends(of: username, as: viewer)
     }
     func mergeConnections(_ handles: [String], following: Bool, owner: String, accounts: AccountStore) {
         let names = Array(Set(handles.filter { AccountStore.isPublicHandle($0) && $0 != owner })).sorted()
@@ -545,25 +571,46 @@ enum StudioError: LocalizedError {
         state.preferences[post.username]?.display = display
     }
     func removePost(_ id: Int) {
-        if let previous = state.posts.first(where: { $0.id == id }) { removeFromGrid(previous) }
-        state.posts.removeAll { $0.id == id }
+        guard state.posts.contains(where: { $0.id == id }) else { return }
+        commitRemoval([id], previous: state)
+    }
+    private func commitRemoval(_ ids: Set<Int>, previous: StudioState) {
+        for post in state.posts where ids.contains(post.id) { removeFromGrid(post) }
+        state.posts.removeAll { ids.contains($0.id) }
         pruneBookmarks()
-        persist()
+        guard persist() else { state = previous; return }
+        if !ids.isEmpty { removedPostIDs.send(ids) }
     }
     func showSamples(_ value: Bool) { state.showSamples = value; persist() }
     func nextPostID() -> Int {
-        let last = state.posts.map(\.id).max() ?? 100_000
-        if last < Int.max { return max(100_000, last + 1) }
-        let used = Set(state.posts.map(\.id))
-        return (100_000...).first { !used.contains($0) }!
+        // Drafts and deleted posts can still have links in chats or older saves.
+        // Avoid numbering by the current list, and keep IDs exact in JSON readers.
+        var id: Int
+        repeat { id = Int.random(in: 1_000_000...9_007_199_254_740_991) }
+        while state.posts.contains(where: { $0.id == id })
+        return id
     }
-    private var visiblePosts: [StudioPost] {
+    private var publishedPosts: [StudioPost] {
         state.enabled ? state.posts.filter { state.showSamples || $0.isSample != true }
             : Self.samplePosts().map { sampleReactions[$0.id] ?? $0 }
     }
+    func canViewCloseFriends(of author: String, as username: String) -> Bool {
+        username == author || isCloseFriend(username, owner: author)
+    }
+    private func canView(_ post: StudioPost, as username: String) -> Bool {
+        post.closeFriendsOnly != true || canViewCloseFriends(of: post.username, as: username)
+    }
+    var visiblePosts: [StudioPost] {
+        publishedPosts.filter { canView($0, as: viewer) }
+    }
+    func visiblePost(_ id: Int) -> StudioPost? {
+        guard let value = post(id), !state.enabled || state.showSamples || value.isSample != true,
+              canView(value, as: viewer) else { return nil }
+        return value
+    }
     func localCounts(_ username: String, draft: AccountPreferences? = nil) -> ProfileTotals {
         let prefs = draft ?? preferences(username)
-        let posts = visiblePosts.lazy.filter {
+        let posts = publishedPosts.lazy.filter {
             $0.username == username && !$0.placements.isDisjoint(with: ["home", "reels", "profile", "explore"])
         }.count
         return ProfileTotals(posts: posts, followers: prefs.followers.count, following: prefs.following.count)
@@ -627,7 +674,7 @@ enum StudioError: LocalizedError {
     func savedPosts(for owner: String) -> [StudioPost] {
         let ids = bookmarks(owner)
         guard !ids.isEmpty else { return [] }
-        let available = Dictionary(uniqueKeysWithValues: visiblePosts.map { ($0.id, $0) })
+        let available = Dictionary(uniqueKeysWithValues: publishedPosts.filter { canView($0, as: owner) }.map { ($0.id, $0) })
         return ids.compactMap { available[$0] }
     }
     func toggleSaved(_ id: Int, by owner: String) {
@@ -704,7 +751,7 @@ enum StudioError: LocalizedError {
     private func usesSampleHighlights(_ username: String, prefs: AccountPreferences) -> Bool {
         state.showSamples && username == PublicProfile.owner.username &&
             prefs.highlightsCustomized != true && prefs.highlights.isEmpty &&
-            posts(at: "highlight", username: username).isEmpty
+            !publishedPosts.contains { $0.username == username && $0.placements.contains("highlight") }
     }
 
     func highlights(_ username: String) -> [StudioHighlight] {
@@ -749,18 +796,19 @@ enum StudioError: LocalizedError {
     func setCustomization(_ enabled: Bool) { state.customizationEnabled = enabled; persist() }
     func renameMedia(_ id: String, title: String) { var values = state.mediaTitles ?? [:]; values[id] = title; state.mediaTitles = values; persist() }
     func hideMedia(_ id: String) {
+        let previous = state
         var ids = state.hiddenMediaIDs ?? []; if !ids.contains(id) { ids.append(id) }; state.hiddenMediaIDs = ids
-        for index in state.posts.indices {
+        var removed = Set<Int>()
+        for index in state.posts.indices where state.posts[index].mediaIDs.contains(id) {
             state.posts[index].mediaIDs.removeAll { $0 == id }
+            if state.posts[index].mediaIDs.isEmpty { removed.insert(state.posts[index].id) }
         }
-        state.posts.removeAll { $0.mediaIDs.isEmpty }
-        pruneBookmarks()
         for key in Array(state.preferences.keys) {
             state.preferences[key]?.highlights = (state.preferences[key]?.highlights ?? []).compactMap { highlight in
                 var highlight = highlight; highlight.mediaIDs.removeAll { $0 == id }; return highlight.mediaIDs.isEmpty ? nil : highlight
             }
         }
-        persist()
+        commitRemoval(removed, previous: previous)
     }
     func restoreLibraryItem(_ id: String) { state.hiddenMediaIDs?.removeAll { $0 == id }; persist() }
     func migrateActivity(owner: String, profiles: [PublicProfile]) {
@@ -834,13 +882,28 @@ enum StudioError: LocalizedError {
         }
         state.samplesMigrated = true; persist()
     }
-    func resetFeed() {
+    func resetFeed() -> Bool {
         // Reset is explicit and confined to posts, their comments, and activity; accounts and chats remain.
+        var updated = state
+        for key in Array(updated.preferences.keys) {
+            updated.preferences[key]?.savedPostIDs = nil
+            updated.preferences[key]?.display?.gridOrder = nil
+            updated.preferences[key]?.display?.pins = nil
+        }
+        let hidden = Set(state.hiddenMediaIDs ?? [])
+        updated.posts = Self.samplePosts().compactMap { post in
+            var post = post
+            post.mediaIDs.removeAll { hidden.contains($0) }
+            return post.mediaIDs.isEmpty ? nil : post
+        }
+        updated.showSamples = true
+        updated.samplesMigrated = true
+        updated.activity = []
+        guard saveArchive(updated, name: "studio.json") else { return false }
+        state = updated
         sampleReactions = [:]
         sampleBookmarks = [:]
-        for key in Array(state.preferences.keys) { state.preferences[key]?.savedPostIDs = nil }
-        state.posts = Self.samplePosts().compactMap { post in var post = post; post.mediaIDs.removeAll { (state.hiddenMediaIDs ?? []).contains($0) }; return post.mediaIDs.isEmpty ? nil : post }; state.showSamples = true; state.samplesMigrated = true; state.activity = []
-        persist()
+        return true
     }
     func editablePosts(location: String? = nil, username: String? = nil) -> [StudioPost] {
         let matches = state.posts.filter { post in
@@ -936,7 +999,10 @@ enum StudioError: LocalizedError {
         guard (backup.studio.hiddenMediaIDs ?? []).allSatisfy(IDs.contains),
               (backup.studio.mediaTitles ?? [:]).keys.allSatisfy(IDs.contains) else { throw StudioError.invalid("Invalid media library entries.") }
         for list in backup.social.comments.values {
-            guard Set(list.map(\.id)).count == list.count, list.allSatisfy({ $0.likes >= 0 && $0.username.range(of: #"^[a-z0-9._]{1,30}$"#, options: .regularExpression) != nil }) else { throw StudioError.invalid("Invalid comments.") }
+            guard Set(list.map(\.id)).count == list.count, list.allSatisfy({ comment in
+                comment.likes >= 0 && AccountStore.isPublicHandle(comment.username) &&
+                    (comment.likedBy ?? []).allSatisfy { AccountStore.isPublicHandle($0) }
+            }) else { throw StudioError.invalid("Invalid comments.") }
         }
         var total = 0
         for (name, size) in sizes {

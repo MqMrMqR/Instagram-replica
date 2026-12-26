@@ -66,12 +66,13 @@ struct PostCard: View {
                     ExpandableCaption(value: post.caption, author: post.username)
                 }
                 ForEach(social.commentList(for: post.id).filter { $0.pinned == true }) { comment in
+                    let liked = comment.isLiked(by: owner)
                     HStack(alignment: .top, spacing: 8) {
                         LinkedText(value: comment.text, author: comment.username).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         Button { social.likeComment(comment.id, post: post.id) } label: {
-                            InstagramIcon(symbol: comment.liked ? "heart.fill" : "heart", size: 14).foregroundStyle(comment.liked ? .red : Palette.muted).frame(width: 26, height: 24)
-                        }.buttonStyle(.plain).accessibilityLabel("Like pinned comment")
+                            InstagramIcon(symbol: liked ? "heart.fill" : "heart", size: 14).foregroundStyle(liked ? .red : Palette.muted).frame(width: 26, height: 24)
+                        }.buttonStyle(.plain).accessibilityLabel(liked ? "Unlike pinned comment" : "Like pinned comment")
                     }.contextMenu { Button("Unpin from Post", systemImage: "pin.slash") { social.setCommentPinned(comment.id, post: post.id, pinned: false) } }
                 }
                 TimelineView(.periodic(from: .now, by: 60)) { context in

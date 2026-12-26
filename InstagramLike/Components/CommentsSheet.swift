@@ -61,7 +61,8 @@ struct CommentsSheet: View {
             .alert("Comments", isPresented: $info) { Button("OK", role: .cancel) {} } message: { Text("Comments and likes in this preview are stored on this device only.") }
     }
     private func row(_ comment: PreviewComment) -> some View {
-        HStack(alignment: .top, spacing: 9) {
+        let liked = comment.isLiked(by: accounts.current.username)
+        return HStack(alignment: .top, spacing: 9) {
             AccountAvatar(profile: accounts.profile(for: comment.username), size: 31)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 4) { Text(comment.username).fontWeight(.semibold); Text(comment.age).foregroundStyle(Palette.muted) }.font(.system(size: 12))
@@ -71,7 +72,9 @@ struct CommentsSheet: View {
             }
             Spacer(minLength: 0)
             VStack(spacing: 1) {
-                Button { social.likeComment(comment.id, post: post) } label: { InstagramIcon(symbol: comment.liked ? "heart.fill" : "heart", size: 17).frame(width: 30, height: 30).contentShape(Rectangle()).foregroundStyle(comment.liked ? .red : Palette.muted) }.accessibilityLabel("Like comment locally")
+                Button { social.likeComment(comment.id, post: post) } label: {
+                    InstagramIcon(symbol: liked ? "heart.fill" : "heart", size: 17).frame(width: 30, height: 30).contentShape(Rectangle()).foregroundStyle(liked ? .red : Palette.muted)
+                }.accessibilityLabel(liked ? "Unlike comment locally" : "Like comment locally")
                 if comment.likes > 0 { Text(FeedNumber.compact(comment.likes)).font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Palette.muted).accessibilityLabel(String(comment.likes) + " likes") }
             }.padding(.top, 13).frame(width: 28)
         }.contextMenu {

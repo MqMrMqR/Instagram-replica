@@ -32,20 +32,12 @@ struct LocalProfileHost: View {
 struct LocalPostScreen: View {
     let id: Int
     @ObservedObject private var studio = PreviewStudio.shared
-    private var post: DemoPost? {
-        if let custom = studio.post(id) { return studio.demo(custom) }
-        if let sample = DemoContent.posts.first(where: { $0.id == id }) { return sample }
-        if (10_000..<10_004).contains(id) {
-            let index = id - 10_000
-            return DemoPost(id: id, username: [DemoIdentity.lens.handle, "_.wp1", DemoIdentity.orbit.handle, DemoIdentity.melody.handle][index], location: "Original audio", caption: "A small moment", likes: 0, media: SampleMedia.reel(index))
-        }
-        return nil
-    }
+    private var post: DemoPost? { studio.visiblePost(id).map(studio.demo) }
     var body: some View {
         VStack(spacing: 0) {
             PreviewBackHeader(title: "Post") { EmptyView() }
             if let post { ScrollView { PostCard(post: post) }.localFeedRefresh() }
-            else { ContentUnavailableView("Post unavailable", systemImage: "photo", description: Text("Import the save containing this post first.")) }
+            else { ContentUnavailableView("Post unavailable", systemImage: "photo", description: Text("This post is missing or unavailable to this profile.")) }
         }.background(Palette.background).toolbar(.hidden, for: .navigationBar)
     }
 }

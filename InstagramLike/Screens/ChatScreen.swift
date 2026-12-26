@@ -23,11 +23,11 @@ struct ChatScreen: View {
     @FocusState private var typing: Bool
     private var contact: PreviewContact { PreviewContact.find(username) }
     private var profile: PublicProfile? { accounts.profile(for: username) }
-    private var messages: [PreviewMessage] { social.messages(for: username) }
     private var name: String { social.chatSettings(username).nickname ?? profile?.name ?? contact.name }
     private var night: Bool { social.chatSettings(username).nightSky == true }
     private var theme: ConversationAppearance { ConversationAppearance(night: night) }
     var body: some View {
+        let messages = social.displayMessages(for: username)
         ZStack(alignment: .top) {
             GeometryReader { viewport in
                 ScrollViewReader { proxy in
@@ -36,8 +36,8 @@ struct ChatScreen: View {
                         LazyVStack(spacing: 2) {
                             introduction.padding(.top, 63)
                             ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                                if needsDate(index) { timestamp(message.date) }
-                                messageRow(message, index: index, availableWidth: viewport.size.width).id(message.id)
+                                if needsDate(index, in: messages) { timestamp(message.date) }
+                                messageRow(at: index, in: messages, availableWidth: viewport.size.width).id(message.id)
                             }
                             if let last = messages.last, last.outgoing {
                                 TimelineView(.periodic(from: .now, by: 60)) { context in Text("Sent · " + PreviewTime.age(last.date, now: context.date)) }.font(.system(size: 11)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 16).padding(.top, 5)
@@ -201,7 +201,7 @@ struct ChatScreen: View {
             }.buttonStyle(.plain).padding(.top, 11)
         }.frame(maxWidth: .infinity).padding(.top, 20).padding(.bottom, 24)
     }
-    private func needsDate(_ index: Int) -> Bool {
+    private func needsDate(_ index: Int, in messages: [PreviewMessage]) -> Bool {
         index == 0 || messages[index].date.timeIntervalSince(messages[index - 1].date) > 20 * 60
     }
     private func timestamp(_ date: Date) -> some View {
@@ -209,9 +209,10 @@ struct ChatScreen: View {
             .font(.system(size: 12)).foregroundStyle(night ? Color(red: 0.68, green: 0.77, blue: 0.85) : Palette.muted)
             .frame(maxWidth: .infinity).padding(.vertical, 17)
     }
-    private func messageRow(_ message: PreviewMessage, index: Int, availableWidth: CGFloat) -> some View {
-        let previousSame = index > 0 && !needsDate(index) && messages[index - 1].outgoing == message.outgoing
-        let nextSame = index + 1 < messages.count && !needsDate(index + 1) && messages[index + 1].outgoing == message.outgoing
+    private func messageRow(at index: Int, in messages: [PreviewMessage], availableWidth: CGFloat) -> some View {
+        let message = messages[index]
+        let previousSame = index > 0 && !needsDate(index, in: messages) && messages[index - 1].outgoing == message.outgoing
+        let nextSame = index + 1 < messages.count && !needsDate(index + 1, in: messages) && messages[index + 1].outgoing == message.outgoing
         return HStack(alignment: .bottom, spacing: 12) {
             if message.outgoing { Spacer(minLength: message.attachment == nil ? 48 : 8) }
             else if !nextSame {
@@ -333,7 +334,7 @@ struct ChatScreen: View {
                 .background(theme.composer, in: RoundedRectangle(cornerRadius: 22))
                 .padding(.horizontal, 8).padding(.bottom, 8)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: draft.isEmpty)
-        }.background(theme.base.opacity(night ? 0.15 : 1)).lightFeedback(trigger: messages.count)
+        }.background(theme.base.opacity(night ? 0.15 : 1)).lightFeedback(trigger: social.conversations[username]?.count ?? 0)
             .animation(reduceMotion ? nil : Motion.search, value: replyID)
     }
     private func tool(_ symbol: String, _ label: String, _ destination: String) -> some View {
@@ -373,8 +374,7 @@ private struct SharedChatCard: View {
         return isReel ? SampleMedia.reel(content.mediaIndex) : SampleMedia.photo(content.mediaIndex)
     }
     private var sharedPost: DemoPost {
-        if let id = content.postID, let value = PreviewStudio.shared.post(id) { return PreviewStudio.shared.demo(value) }
-        if let id = content.postID, let value = DemoContent.posts.first(where: { $0.id == id }) { return value }
+        if let id = content.postID, let value = PreviewStudio.shared.visiblePost(id) { return PreviewStudio.shared.demo(value) }
         return DemoPost(id: content.postID ?? 0, username: content.authorUsername, location: "Original audio", caption: content.caption, likes: 0, media: sharedMedia)
     }
     private var author: PublicProfile? { accounts.profile(for: content.authorUsername) }
@@ -447,7 +447,7 @@ struct ChatDetailsScreen: View {
     private var profile: PublicProfile? { accounts.profile(for: username) }
     private var name: String { social.chatSettings(username).nickname ?? profile?.name ?? PreviewContact.find(username).name }
     private var sharedItems: [ConversationMediaItem] {
-        social.messages(for: username).enumerated().compactMap { index, message in
+        social.displayMessages(for: username).enumerated().compactMap { index, message in
             guard let type = message.attachment, tab == 1 || type == "reel" else { return nil }
             return ConversationMediaItem(message: message, originalIndex: index)
         }
@@ -539,7 +539,7 @@ private struct ConversationSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     private var results: [PreviewMessage] {
-        social.messages(for: username).filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }
+        social.displayMessages(for: username).filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }
     }
     var body: some View {
         NavigationStack {

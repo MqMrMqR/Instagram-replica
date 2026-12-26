@@ -84,7 +84,7 @@ struct ActivityScreen: View {
              + Text(" " + item.text)
              + Text(" " + item.date.formatted(.relative(presentation: .named))).foregroundColor(Palette.muted))
                 .font(.system(size: 14)).frame(maxWidth: .infinity, alignment: .leading)
-            if let id = item.postID, let post = studio.post(id) {
+            if let id = item.postID, let post = studio.visiblePost(id) {
                 Button { router.open(.localPost(id)) } label: {
                     MediaThumbnail(content: studio.content(post.mediaIDs.first ?? "photo1")).frame(width: 40, height: 56).clipShape(RoundedRectangle(cornerRadius: 8))
                 }.buttonStyle(.plain)

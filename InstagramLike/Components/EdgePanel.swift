@@ -36,7 +36,10 @@ struct PreviewShareSheet: View {
     @ObservedObject private var studio = PreviewStudio.shared
     private var contacts: [PreviewContact] {
         let names = Set(PreviewContact.examples.map(\.username) + accounts.savedProfiles.map(\.username) + Array(social.conversations.keys))
-        return names.sorted().map(PreviewContact.find).filter { query.isEmpty || (($0.username + " " + (accounts.profile(for: $0.username)?.name ?? $0.name)).localizedCaseInsensitiveContains(query)) }
+        return names.sorted().map(PreviewContact.find).filter { contact in
+            if post.closeFriendsOnly && !studio.canViewCloseFriends(of: post.username, as: contact.username) { return false }
+            return query.isEmpty || (contact.username + " " + (accounts.profile(for: contact.username)?.name ?? contact.name)).localizedCaseInsensitiveContains(query)
+        }
     }
     var body: some View {
         EdgePanel(height: 490) {
@@ -61,7 +64,10 @@ struct PreviewShareSheet: View {
                         }
                     }.padding(.horizontal, 12).padding(.top, 8)
                 }.scrollDismissesKeyboard(.interactively)
-                if selected.isEmpty { externalActions }
+                if selected.isEmpty && post.closeFriendsOnly {
+                    Label("Only the author and their close friends can view this.", systemImage: "star.fill")
+                        .font(.footnote).foregroundStyle(Palette.muted).padding()
+                } else if selected.isEmpty { externalActions }
                 else {
                     VStack(spacing: 9) {
                         TextField("Add a message…", text: $note).padding(12).background(Palette.surface, in: Capsule())

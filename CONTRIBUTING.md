@@ -32,6 +32,8 @@ xcrun python3 Scripts/check_public.py
 sh Scripts/test.sh
 ```
 
+For account, feed or storage changes, boot an iPhone simulator and run `sh Scripts/test.sh booted`. With multiple simulators, replace `booted` with the target UDID. The extra tests use temporary profiles and a separate save directory.
+
 The public file check uses a narrow allowlist. For a new resource, explain its origin and add only its specific path if necessary. Keep credentials, personal exports, backups, signing settings and private media out of commits. Review the [asset terms](ASSET_SOURCES.md) before proposing new artwork.
 
 For UI work, try a small and a large iPhone and include [accessibility checks](ACCESSIBILITY.md) relevant to the change. For stored data, switch local profiles and relaunch. Keep older saved data readable.
