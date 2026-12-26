@@ -18,6 +18,7 @@ struct PostCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var owner: String { accounts.current.username }
     private var value: StudioPost? { studio.post(post.id) }
+    private var pageCount: Int { max(1, value?.mediaIDs.count ?? post.pageCount) }
     private var liked: Bool { value?.likedBy?.contains(owner) == true }
     private var saved: Bool { studio.isSaved(post.id, by: owner) }
     private var reposted: Bool { value?.repostedBy?.contains(owner) == true }
@@ -34,9 +35,9 @@ struct PostCard: View {
                 IconButton(symbol: "line.3.horizontal.decrease", label: "Post options") { showOptions = true }
             }.padding(.leading, 7).padding(.trailing, 2).padding(.vertical, 4)
             Group {
-                if post.pageCount > 1 {
+                if pageCount > 1 {
                     TabView(selection: $page) {
-                        ForEach(0..<post.pageCount, id: \.self) { index in
+                        ForEach(0..<pageCount, id: \.self) { index in
                             mediaPage(index).tag(index)
                         }
                     }.tabViewStyle(.page(indexDisplayMode: .never))
@@ -48,8 +49,8 @@ struct PostCard: View {
                         PostEngagementBubbles(postID: post.id, excluding: owner)
                     }.padding(14)
                 }
-                .overlay(alignment: .topTrailing) { if post.pageCount > 1 { Text("\(page + 1)/\(post.pageCount)").font(.system(size: 11, weight: .medium)).padding(.horizontal, 9).padding(.vertical, 5).background(.black.opacity(0.65), in: Capsule()).padding(12) } }
-            if post.pageCount > 1 {
+                .overlay(alignment: .topTrailing) { if pageCount > 1 { Text("\(page + 1)/\(pageCount)").font(.system(size: 11, weight: .medium)).padding(.horizontal, 9).padding(.vertical, 5).background(.black.opacity(0.65), in: Capsule()).padding(12) } }
+            if pageCount > 1 {
                 carouselIndicator
             }
             ViewThatFits(in: .horizontal) {
@@ -92,7 +93,8 @@ struct PostCard: View {
         }
         .fullScreenCover(isPresented: $showShare) { PreviewShareSheet(post: post) }
         .sheet(isPresented: $showThought) { RepostThoughtSheet(postID: post.id, owner: owner) }
-        .onChange(of: post.pageCount) { _, count in page = min(page, max(0, count - 1)) }
+        .onChange(of: value?.mediaIDs) { _, _ in page = 0 }
+        .onChange(of: pageCount) { _, count in page = min(page, count - 1) }
         .lightFeedback(trigger: liked).lightFeedback(trigger: saved).lightFeedback(trigger: reposted)
         .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: liked)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: reposted)
@@ -129,7 +131,7 @@ struct PostCard: View {
         }.buttonStyle(.plain).accessibilityLabel("Open @" + post.username)
     }
     private var carouselIndicator: some View {
-        let count = post.pageCount
+        let count = pageCount
         let first = max(0, min(page - 3, count - 7))
         let end = min(first + 7, count)
         return HStack(spacing: 4) {
@@ -142,7 +144,7 @@ struct PostCard: View {
         .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 4)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: page)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Photo \(page + 1) of \(count)")
+        .accessibilityLabel("Item \(page + 1) of \(count)")
         .accessibilityAdjustableAction { direction in
             page = min(count - 1, max(0, page + (direction == .increment ? 1 : -1)))
         }
@@ -178,6 +180,7 @@ struct PostCard: View {
         let custom = studio.post(post.id)
         let content = custom.flatMap { $0.mediaIDs.indices.contains(index) ? studio.content($0.mediaIDs[index]) : nil } ?? (index == 0 ? post.media : SampleMedia.photo(post.id + index - 1))
         return MediaView(content: content, isActive: isActive && visible && page == index && !showShare && !showOptions && !showThought && comments.post == nil, isMuted: muted)
+            .id(custom?.mediaIDs.indices.contains(index) == true ? custom?.mediaIDs[index] : nil)
             .doubleTapLike { studio.setEngagement(.like, active: true, postID: post.id, by: owner) }
             .overlay(alignment: .bottomTrailing) {
                 if case .localVideo = content {
