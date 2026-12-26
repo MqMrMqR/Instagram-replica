@@ -1,12 +1,13 @@
-# Instagram-replica
+# Instagram-replica · Instagram Clone for iOS
 
 SwiftUI · iPhone · iOS 17+ · [MIT for source code](#license)
 
-An unofficial Instagram UI clone for iPhone built with SwiftUI. Explore Reels, Stories, DMs, Notes and an offline map. Switch between local profiles, edit both sides of a chat and watch the post count update when you publish. The demo runs offline without a login, API key or server.
+**Instagram-replica** is an unofficial Instagram simulator for iPhone built with SwiftUI. Switch between local profiles, publish a post, then see it from a friend's account. You can edit both sides of a DM conversation, browse Stories and Reels, and place Notes on an offline map. The demo runs without an Instagram login, API key or server.
 
 **[Download the iPhone IPA](https://github.com/MqMrMqR/Instagram-replica/releases/latest/download/Instagram-replica.ipa)** · [Release notes](https://github.com/MqMrMqR/Instagram-replica/releases/latest) · [Help wanted](#help-wanted) · [Contributors](#contributors)
 
-The IPA is unsigned. Sign it with your own Apple development credentials before installing it on an iPhone. To try it in Simulator, [run the project in Xcode](#try-it).
+- **iOS Simulator** — [Open the SwiftUI project in Xcode](#try-it) and run it on a simulated iPhone with iOS 17 or later.
+- **iPhone** — Sign the unsigned IPA with your own Apple development credentials before installing it. [Updating an existing installation?](#updating-on-iphone)
 
 [![15-second demo of the floating dock, Notes map, post counts and account switching](Preview/Demo.webp)](https://github.com/MqMrMqR/Instagram-replica/releases/download/v1.0-build.9/Demo.mp4)
 
@@ -29,9 +30,9 @@ Comment on a task to coordinate. A small draft PR is welcome. **Prefer testing?*
 ## Screenshots
 
 <p align="center">
-  <img src="Preview/Home.png" width="30%" alt="Home feed">
-  <img src="Preview/Inbox.png" width="30%" alt="Messages and notes">
-  <img src="Preview/Profile.png" width="30%" alt="Profile">
+  <img src="Preview/Home.png" width="30%" alt="Home feed with Stories and a floating tab bar">
+  <img src="Preview/Inbox.png" width="30%" alt="Direct messages with Notes and the offline map">
+  <img src="Preview/Profile.png" width="30%" alt="Local profile with follower counts and a post grid">
 </p>
 
 **Creator** · Search for `@_.wp1` on Instagram. The in-app profile uses a bundled photo and a static snapshot. Editing it here has no effect on the real account.
