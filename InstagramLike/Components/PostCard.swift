@@ -29,7 +29,7 @@ struct PostCard: View {
                 author
                 Spacer(minLength: 0)
                 if studio.showsFollowAction(post.username, owner: accounts.current.username) {
-                    Button("Follow") { studio.setFollowing(true, username: post.username, owner: accounts.current.username) }
+                    Button(studio.followButtonTitle(post.username, owner: accounts.current.username)) { studio.toggleFollowing(post.username, owner: accounts.current.username) }
                         .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 13).padding(.vertical, 7).background(Palette.surface, in: RoundedRectangle(cornerRadius: 7))
                 }
                 IconButton(symbol: "line.3.horizontal.decrease", label: "Post options") { showOptions = true }

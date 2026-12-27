@@ -5,7 +5,7 @@ struct RouteScreen: View {
     @EnvironmentObject private var accounts: AccountStore
     @ViewBuilder var body: some View {
         switch route {
-        case .chat(let username): ChatScreen(username: username).nativeSwipeBack()
+        case .chat(let username): ChatScreen(username: username)
         case .chatDetails(let username): ChatDetailsScreen(username: username).nativeSwipeBack()
         case .profile(let username): PublicProfileScreen(username: username).nativeSwipeBack()
         case .activity: ActivityScreen().nativeSwipeBack()

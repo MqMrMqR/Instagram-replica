@@ -24,7 +24,7 @@ struct CommentsSheet: View {
                 Spacer()
                 GlassCircleButton(symbol: "info.circle", label: "Comment information") { info = true }
                 }.padding(.horizontal, 12).padding(.bottom, 10)
-            }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 5)
+            }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
                 .onChanged { value in onDrag(value.translation.height) }
                 .onEnded { value in onDragEnd(value.translation.height, value.predictedEndTranslation.height) })
             ScrollViewReader { proxy in

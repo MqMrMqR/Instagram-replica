@@ -3,10 +3,24 @@ import UIKit
 
 @MainActor final class CommentPresenter: ObservableObject {
     @Published var post: Int?
-    func show(_ post: Int) {
+    static let sheetFraction: CGFloat = 0.70
+    private(set) var overReel = false
+    @Published private(set) var reelFraction: CGFloat = 0
+
+    func resizeReel(_ fraction: CGFloat, duration: TimeInterval) {
+        guard overReel else { return }
+        let value = min(1, max(0, fraction))
+        guard value != reelFraction else { return }
+        withAnimation(duration > 0 ? .easeOut(duration: duration) : nil) {
+            reelFraction = value
+        }
+    }
+
+    func show(_ post: Int, overReel: Bool = false) {
+        self.overReel = overReel
+        reelFraction = 0
         KeyboardDismissal.dismiss()
-        var transaction = Transaction(); transaction.disablesAnimations = true
-        withTransaction(transaction) { self.post = post }
+        self.post = post
     }
 }
 extension View {
@@ -21,32 +35,33 @@ private struct FullWidthCommentsModifier: ViewModifier {
     @EnvironmentObject private var router: PreviewRouter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
-        content.ignoresSafeArea(presenter.post == nil ? [] : .keyboard, edges: .bottom)
-            .fullScreenCover(item: Binding(
-            get: { presenter.post.map(CommentTarget.init) },
-            set: { if $0 == nil { presenter.post = nil } }
-        )) { target in
-            CommentsPanelHost(post: target.id, accounts: accounts, social: social, router: router, reduceMotion: reduceMotion) {
-                var transaction = Transaction(); transaction.disablesAnimations = true
-                withTransaction(transaction) { presenter.post = nil }
+        // A full-screen presentation can make SwiftUI tear down the playing
+        // reel. Keep the feed mounted and let the panel own keyboard avoidance.
+        content
+            .allowsHitTesting(presenter.post == nil)
+            .accessibilityHidden(presenter.post != nil)
+            .overlay {
+                if let post = presenter.post {
+                    CommentsPanelHost(post: post, accounts: accounts, social: social, router: router, reduceMotion: reduceMotion, overReel: presenter.overReel, resize: presenter.resizeReel) {
+                        presenter.post = nil
+                    }
+                    .id(post).ignoresSafeArea().transition(.identity)
+                }
             }
-            // UIKit's keyboard guide owns avoidance once, so this outer host never shrinks.
-            .ignoresSafeArea().presentationBackground(.clear).preferredColorScheme(.dark)
-        }
     }
 }
-private struct CommentTarget: Identifiable { let id: Int }
 
-// SwiftUI owns modal lifetime (also in Previews); UIKit only anchors the SwiftUI panel.
 private struct CommentsPanelHost: UIViewControllerRepresentable {
     let post: Int
     let accounts: AccountStore
     let social: PreviewSocialStore
     let router: PreviewRouter
     let reduceMotion: Bool
+    let overReel: Bool
+    let resize: (CGFloat, TimeInterval) -> Void
     let didClose: () -> Void
     func makeUIViewController(context: Context) -> CommentsPanelController {
-        CommentsPanelController(post: post, accounts: accounts, social: social, router: router, reduceMotion: reduceMotion, didClose: didClose)
+        CommentsPanelController(post: post, accounts: accounts, social: social, router: router, reduceMotion: reduceMotion, overReel: overReel, resize: resize, didClose: didClose)
     }
     func updateUIViewController(_ controller: CommentsPanelController, context: Context) {}
 }
@@ -57,6 +72,8 @@ private final class CommentsPanelController: UIViewController {
     private let social: PreviewSocialStore
     private let router: PreviewRouter
     private let reduceMotion: Bool
+    private let overReel: Bool
+    private let resize: (CGFloat, TimeInterval) -> Void
     private let didClose: () -> Void
     private let dim = UIButton(type: .custom)
     private let panel = UIView()
@@ -68,9 +85,11 @@ private final class CommentsPanelController: UIViewController {
     private var lastWidth: CGFloat = 0
     private var lastHeight: CGFloat = 0
 
-    init(post: Int, accounts: AccountStore, social: PreviewSocialStore, router: PreviewRouter, reduceMotion: Bool, didClose: @escaping () -> Void) {
+    init(post: Int, accounts: AccountStore, social: PreviewSocialStore, router: PreviewRouter, reduceMotion: Bool, overReel: Bool, resize: @escaping (CGFloat, TimeInterval) -> Void, didClose: @escaping () -> Void) {
         self.post = post; self.accounts = accounts; self.social = social
+        self.resize = resize
         self.router = router
+        self.overReel = overReel
         self.reduceMotion = reduceMotion; self.didClose = didClose
         super.init(nibName: nil, bundle: nil)
     }
@@ -79,7 +98,7 @@ private final class CommentsPanelController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.48)
+        dim.backgroundColor = overReel ? .clear : UIColor.black.withAlphaComponent(0.48)
         dim.alpha = 0
         dim.accessibilityLabel = "Close comments"
         dim.addTarget(self, action: #selector(close), for: .touchUpInside)
@@ -134,21 +153,28 @@ private final class CommentsPanelController: UIViewController {
         super.viewDidAppear(animated)
         guard !appeared else { return }
         appeared = true
+        resize(1, reduceMotion ? 0 : 0.26)
         animate(duration: 0.26) { self.panel.transform = .identity; self.dim.alpha = 1 }
     }
     private var maximumHeight: CGFloat { max(0, view.bounds.height - view.safeAreaInsets.top - 8) }
-    private var restingHeight: CGFloat { expanded ? maximumHeight : min(maximumHeight, (view.window?.bounds.height ?? view.bounds.height) * 0.70) }
+    private var restingHeight: CGFloat { expanded ? maximumHeight : min(maximumHeight, (view.window?.bounds.height ?? view.bounds.height) * CommentPresenter.sheetFraction) }
     private func expand() { expanded = true; height.constant = restingHeight; animate(duration: 0.25) { self.view.layoutIfNeeded() } }
     private func drag(_ value: CGFloat) {
         guard !closing else { return }
-        if value >= 0 { panel.transform = CGAffineTransform(translationX: 0, y: value) }
-        else { height.constant = min(maximumHeight, restingHeight - value); view.layoutIfNeeded() }
+        panel.transform = CGAffineTransform(translationX: 0, y: max(0, value))
+        height.constant = min(maximumHeight, restingHeight + max(0, -value))
+        view.layoutIfNeeded()
+        if overReel && !reduceMotion {
+            let collapsed = max(1, view.bounds.height * CommentPresenter.sheetFraction)
+            resize((restingHeight - max(0, value)) / collapsed, 0)
+        }
     }
     private func finishDrag(_ value: CGFloat, _ projected: CGFloat) {
         if value > 100 || projected > 180 { close() }
         else {
             if value < -40 || projected < -90 { expanded = true }
             height.constant = restingHeight
+            resize(1, reduceMotion ? 0 : 0.24)
             animate(duration: 0.24) { self.panel.transform = .identity; self.view.layoutIfNeeded() }
         }
     }
@@ -156,10 +182,16 @@ private final class CommentsPanelController: UIViewController {
         guard !closing else { return }
         closing = true
         view.endEditing(true)
-        UIView.animate(withDuration: reduceMotion ? 0.12 : 0.20, delay: 0, options: [.beginFromCurrentState, .curveEaseIn], animations: {
+        // Start the player and sheet together. The completion only removes
+        // the panel, so a drag never ends with a second resize or a flash.
+        let duration: TimeInterval = reduceMotion ? 0.12 : (overReel ? 0.28 : 0.20)
+        resize(0, reduceMotion ? 0 : duration)
+        let curve: UIView.AnimationOptions = overReel ? .curveEaseOut : .curveEaseIn
+        let travel = max(0, view.bounds.height - panel.frame.minY + panel.transform.ty)
+        UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, curve], animations: {
             self.dim.alpha = 0
             if self.reduceMotion { self.panel.alpha = 0 }
-            else { self.panel.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height) }
+            else { self.panel.transform = CGAffineTransform(translationX: 0, y: travel) }
         }) { _ in self.didClose() }
     }
     private func animate(duration: TimeInterval, changes: @escaping () -> Void) {

@@ -39,6 +39,40 @@ struct MediaThumbnail: View {
         }
     }
 }
+// Prepare only the adjacent local movie. AVPlayerItem reuses the loaded asset;
+// no second player, audio session or decoder runs while scrolling.
+@MainActor final class ReelPreloader: ObservableObject {
+    private var assets: [AVURLAsset] = []
+
+    func prepare(_ url: URL?) async {
+        guard let url else { assets.removeAll(); return }
+        if assets.last?.url == url { return }
+        let asset = AVURLAsset(url: url)
+        // The previous candidate can still be entering the viewport on this frame.
+        assets = Array(assets.suffix(1)) + [asset]
+        do {
+            _ = try await asset.load(.isPlayable, .duration, .tracks)
+        } catch {
+            assets.removeAll { $0 === asset }
+        }
+    }
+
+    func item(for url: URL) -> AVPlayerItem? {
+        guard let asset = assets.last(where: { $0.url == url }) else { return nil }
+        return AVPlayerItem(asset: asset)
+    }
+}
+
+private struct ReelPreloaderKey: EnvironmentKey {
+    static let defaultValue: ReelPreloader? = nil
+}
+extension EnvironmentValues {
+    var reelPreloader: ReelPreloader? {
+        get { self[ReelPreloaderKey.self] }
+        set { self[ReelPreloaderKey.self] = newValue }
+    }
+}
+
 private struct LocalVideoView: View {
     let url: URL
     let isActive: Bool
@@ -48,6 +82,7 @@ private struct LocalVideoView: View {
     let seekRequest: MediaSeek?
     let onProgress: ((Double) -> Void)?
     let onFinish: (() -> Void)?
+    @Environment(\.reelPreloader) private var preloader
     @StateObject private var playback = LocalPlayback()
     @Environment(\.localRefresh) private var refresh
     @Environment(\.scenePhase) private var scenePhase
@@ -72,7 +107,7 @@ private struct LocalVideoView: View {
             }
             .onDisappear { playback.stop() }
     }
-    private func update() { playback.update(url: url, active: isActive && scenePhase == .active, playing: isPlaying, muted: isMuted, onProgress: onProgress, onFinish: onFinish) }
+    private func update() { playback.update(url: url, preloader: preloader, active: isActive && scenePhase == .active, playing: isPlaying, muted: isMuted, onProgress: onProgress, onFinish: onFinish) }
 }
 @MainActor private final class LocalPlayback: ObservableObject {
     @Published private(set) var player: AVQueuePlayer?
@@ -81,14 +116,14 @@ private struct LocalVideoView: View {
     private var cancelObservations: (() -> Void)?
     private var onProgress: ((Double) -> Void)?
     private var onFinish: (() -> Void)?
-    func update(url: URL, active: Bool, playing: Bool, muted: Bool,
+    func update(url: URL, preloader: ReelPreloader?, active: Bool, playing: Bool, muted: Bool,
                 onProgress: ((Double) -> Void)?, onFinish: (() -> Void)?) {
         guard active else { stop(); return }
         if currentURL != url || player == nil || (self.onFinish != nil) != (onFinish != nil) {
             stop()
             let queue = AVQueuePlayer()
             queue.isMuted = muted
-            let item = AVPlayerItem(url: url)
+            let item = preloader?.item(for: url) ?? AVPlayerItem(url: url)
             let endObserver: NSObjectProtocol?
             if onFinish != nil {
                 // Story and multi-clip playback advance on the actual end of this item.

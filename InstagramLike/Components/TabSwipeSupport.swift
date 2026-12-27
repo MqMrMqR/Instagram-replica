@@ -8,6 +8,7 @@ struct MainTabPages: View {
     var atRoot: Bool
     var commentsVisible: Bool
     let safeArea: EdgeInsets
+    let pageHeight: CGFloat
     let keyboardInset: CGFloat
     var body: some View {
         GeometryReader { viewport in
@@ -15,7 +16,7 @@ struct MainTabPages: View {
             // across unequal insets shifts its origin when the keyboard moves.
             let top = safeArea.top
             let size = CGSize(width: viewport.size.width,
-                              height: viewport.size.height + top + safeArea.bottom)
+                              height: pageHeight)
             TabView(selection: $selection) {
                 page(size) {
                     HomeScreen(isActive: selection == .home && atRoot && !commentsVisible, headerInset: top)
@@ -82,27 +83,34 @@ private struct ScrollReading: Equatable {
     let limit: CGFloat
 }
 
+private struct ScrollOwnerKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+extension EnvironmentValues {
+    var scrollOwner: String {
+        get { self[ScrollOwnerKey.self] }
+        set { self[ScrollOwnerKey.self] = newValue }
+    }
+}
+
 private struct DockScrollModifier: ViewModifier {
+    @Environment(\.scrollOwner) private var owner
+    @EnvironmentObject private var accounts: AccountStore
     let tab: AppTab
     var raised: Binding<Bool>?
     @EnvironmentObject private var feed: FeedScrollState
     @State private var tracker = ScrollChromeTracker()
 
     func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content.onScrollGeometryChange(for: ScrollReading.self) { geometry in
-                let insets = geometry.contentInsets
-                return ScrollReading(offset: geometry.contentOffset.y + insets.top,
-                                     limit: geometry.contentSize.height + insets.top + insets.bottom - geometry.containerSize.height)
-            } action: { _, reading in
-                update(reading)
-            }
-        } else {
-            content.modifier(LegacyDockScroll(update: update))
-        }
+        content.modifier(DockScrollReader(initial: feed.position(tab, for: owner), update: update))
     }
 
     private func update(_ reading: ScrollReading) {
+        guard accounts.current.username == owner else { return }
+        if reading.limit > 0 {
+            feed.remember(min(reading.limit, reading.offset), in: tab, for: owner)
+        }
         feed.setCompact(tracker.update(offset: reading.offset, limit: reading.limit), for: tab)
         if let raised, raised.wrappedValue != (reading.offset > 14) {
             raised.wrappedValue = reading.offset > 14
@@ -110,67 +118,90 @@ private struct DockScrollModifier: ViewModifier {
     }
 }
 
-// iOS 17 has no scroll geometry callback. Retain the observation at the
-// page level, so scrolling a List's first row offscreen doesn't stop it.
-private struct LegacyDockScroll: ViewModifier {
+// One observer per page, including List on iOS 17. Individual rows can
+// leave the window without releasing the current scroll position.
+private struct DockScrollReader: ViewModifier {
+    let initial: CGFloat
     let update: (ScrollReading) -> Void
-    @StateObject private var observation = LegacyDockObservation()
+    @StateObject private var observation = DockObservation()
 
     func body(content: Content) -> some View {
         content.environmentObject(observation)
+            .environment(\.initialOffset, initial)
             .onReceive(observation.readings.removeDuplicates(), perform: update)
-            .onDisappear { observation.stop() }
     }
 }
 
-private final class LegacyDockObservation: ObservableObject {
+private struct InitialOffsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+private extension EnvironmentValues {
+    var initialOffset: CGFloat {
+        get { self[InitialOffsetKey.self] }
+        set { self[InitialOffsetKey.self] = newValue }
+    }
+}
+
+private final class DockObservation: ObservableObject {
     let readings = PassthroughSubject<ScrollReading, Never>()
     private weak var scroll: UIScrollView?
     private var token: NSKeyValueObservation?
 
-    func connect(_ view: UIView) {
+    func connect(_ view: UIView, initial: CGFloat) {
         var ancestor = view.superview
         while let parent = ancestor, !(parent is UIScrollView) { ancestor = parent.superview }
         guard let found = ancestor as? UIScrollView, found !== scroll else { return }
         scroll = found
-        token = found.observe(\.contentOffset, options: [.initial, .new]) { [weak self] source, _ in
-            DispatchQueue.main.async { [weak self, weak source] in
-                guard let self, let source, source === self.scroll else { return }
-                let insets = source.adjustedContentInset
-                self.readings.send(ScrollReading(offset: source.contentOffset.y + insets.top,
-                    limit: source.contentSize.height + insets.top + insets.bottom - source.bounds.height))
+        // Wait for layout, then apply a bookmark once. Never fight a drag or
+        // repeatedly jump to an obsolete offset as a lazy stack measures rows.
+        DispatchQueue.main.async { [weak self, weak found] in
+            guard let self, let found, self.scroll === found else { return }
+            if initial > 0, !found.isTracking, !found.isDecelerating {
+                found.layoutIfNeeded()
+                let inset = found.adjustedContentInset
+                let limit = found.contentSize.height + inset.top + inset.bottom - found.bounds.height
+                if limit > 0 {
+                    found.setContentOffset(CGPoint(x: found.contentOffset.x, y: min(initial, limit) - inset.top), animated: false)
+                }
+            }
+            self.token = found.observe(\.contentOffset, options: [.initial, .new]) { [weak self] source, _ in
+                DispatchQueue.main.async { [weak self, weak source] in
+                    guard let self, let source, source === self.scroll, source.window != nil else { return }
+                    let insets = source.adjustedContentInset
+                    self.readings.send(ScrollReading(offset: source.contentOffset.y + insets.top,
+                        limit: source.contentSize.height + insets.top + insets.bottom - source.bounds.height))
+                }
             }
         }
     }
-
-    func stop() {
-        token?.invalidate()
-        token = nil
-        scroll = nil
-    }
 }
 
-private struct LegacyDockMarker: UIViewRepresentable {
-    @EnvironmentObject private var observation: LegacyDockObservation
+private struct DockMarker: UIViewRepresentable {
+    @Environment(\.initialOffset) private var initial
+    @EnvironmentObject private var observation: DockObservation
 
     final class Marker: UIView {
-        weak var observation: LegacyDockObservation?
+        var initial: CGFloat = 0
+        weak var observation: DockObservation?
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window != nil { observation?.connect(self) }
+            if window != nil { observation?.connect(self, initial: initial) }
         }
     }
 
     func makeUIView(context: Context) -> Marker {
         let marker = Marker()
         marker.isUserInteractionEnabled = false
+        marker.initial = initial
         marker.observation = observation
         return marker
     }
 
     func updateUIView(_ marker: Marker, context: Context) {
+        marker.initial = initial
         marker.observation = observation
-        if marker.window != nil { observation.connect(marker) }
+        if marker.window != nil { observation.connect(marker, initial: initial) }
     }
 }
 
@@ -181,8 +212,7 @@ extension View {
     }
 
     @ViewBuilder func dockScrollSource(enabled: Bool = true) -> some View {
-        if #available(iOS 18, *) { self }
-        else if enabled { background { LegacyDockMarker() } }
+        if enabled { background { DockMarker() } }
         else { self }
     }
 
@@ -193,5 +223,42 @@ extension View {
     @ViewBuilder func previewZoom<ID: Hashable>(from id: ID, in space: Namespace.ID, disabled: Bool = false) -> some View {
         if #available(iOS 18, *), !disabled { navigationTransition(.zoom(sourceID: id, in: space)) }
         else { self }
+    }
+}
+
+// Reserve only the leading edge for dismissal so paging a carousel and
+// dragging a video scrubber still work across the rest of the screen.
+private struct MediaSwipeBack: ViewModifier {
+    let enabled: Bool
+    let dismiss: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var distance: CGFloat = 0
+
+    private func isBackSwipe(_ value: DragGesture.Value) -> Bool {
+        enabled && value.startLocation.x < 24 &&
+            value.translation.width > abs(value.translation.height) * 1.5
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: reduceMotion ? 0 : min(90, distance * 0.42))
+            .animation(reduceMotion || distance > 0 ? nil : .easeOut(duration: 0.18), value: distance)
+            .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .global)
+                .updating($distance) { value, state, _ in
+                    if isBackSwipe(value) { state = value.translation.width }
+                }
+                .onEnded { value in
+                    guard isBackSwipe(value) else { return }
+                    if value.translation.width > 80 ||
+                        (value.translation.width > 35 && value.predictedEndTranslation.width > 145) {
+                        dismiss()
+                    }
+                })
+    }
+}
+
+extension View {
+    func mediaSwipeBack(enabled: Bool, dismiss: @escaping () -> Void) -> some View {
+        modifier(MediaSwipeBack(enabled: enabled, dismiss: dismiss))
     }
 }
