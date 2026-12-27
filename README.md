@@ -25,11 +25,11 @@ Use the built-in accounts or create a fake Instagram profile with fictional deta
 
 **New to SwiftUI?** Try changing just the view counts in the first nine Explore tiles. Use the bundled demo, make the numbers stable across launches and share a screenshot. [Pick this task in #14](https://github.com/MqMrMqR/Instagram-replica/issues/14).
 
-| Pick a task | What to try | Current behavior |
+| Pick a task | What to try | Reference |
 | --- | --- | --- |
 | **First PR** · [#14 Demo content](https://github.com/MqMrMqR/Instagram-replica/issues/14) | Pick one screen. Shorten Story labels, vary adjacent avatars or change repeated view counts. | [Watch the sample data repeat](Preview/Explore.webp) |
-| **Intermediate** · [#11 Inbox scrolling](https://github.com/MqMrMqR/Instagram-replica/issues/11) | Collapse inactive search and keep the folder filters under the account name. | [Watch a 16-chat demo Inbox scroll](Preview/InboxScroll.webp) |
-| **Advanced** · [#10 Reel comments](https://github.com/MqMrMqR/Instagram-replica/issues/10) | Keep the current clip playing above the comments sheet and preserve its position. | [Watch comments open](Preview/ReelComments.webp) |
+| **Intermediate** · [#2 Large text in profile counts](https://github.com/MqMrMqR/Instagram-replica/issues/2) | Keep the count and override switch readable at accessibility sizes. | [Settings layout](InstagramLike/Screens/SettingsTools.swift) |
+| **Advanced** · [#12 Explore albums](https://github.com/MqMrMqR/Instagram-replica/issues/12) | Help refine album paging and dismissal while keeping the tapped result in view. | [Explore grid](Preview/Explore.webp) |
 
 Comment on a task to coordinate. A small draft PR is welcome. **Prefer testing?** Try [reproducing the Inbox header overlap](https://github.com/MqMrMqR/Instagram-replica/issues/8) and share your steps with demo data.
 
@@ -79,15 +79,23 @@ For a physical device, use your own development team and a unique bundle identif
 | --- | --- |
 | Home and Reels | Swipe between tabs, scroll to shrink the floating dock, open stories and play bundled videos. |
 | Profile | Change the avatar, crop photos, edit post dates and captions, or create another local account. |
-| Messages | Try chat folders, replies, reactions, notes and map pins. Each account keeps its own conversations. |
+| Messages | Send a message to another saved profile, switch to it and reply. Try reactions, read receipts, folders and notes. |
 | Notes map | Search for a city by name, enter coordinates such as `24.7, 46.7`, or tap the map to place a pin. |
 | Creator dashboard | Tap the settings gear to edit simulated statistics and apply follower-based presets. |
 | Settings | Search for controls, change profile counts, edit notes and conversations, import media or restore a backup. |
 
+### Try two local accounts
+
+Create a second profile under **Saved accounts**. New outgoing messages between saved profiles appear in both inboxes on this device. Open the recipient's thread to mark the message as seen. Existing chat history stays separate. Turn off **Local account sync** in either profile's chat controls to keep new messages local to one inbox. **Send as This Person** still simulates incoming messages.
+
+Enable **Private account** in **Edit profile** to require approval for new followers. Switch to another profile and tap **Follow**. Switch back and open **Activity** to confirm or delete the request. Likes, comments and new follows also appear there. These controls simulate profile visibility on the same device. Anyone with access to the app can switch profiles.
+
+Tabs remember their scroll positions for each profile during the current session. Opening Reel comments keeps the current clip visible above the panel. Pull the handle down to return to full screen. In a chat, swipe right from the left edge or make a longer right swipe across the thread to go back. A short swipe toward the center on a message starts a reply.
+
 ### Create a photo and video carousel
 
 1. Tap **+** to open **New post**. Select **Reel** only when you want to create a Reel.
-2. Choose photos and videos together from Photos or Files. Numbered circles show the selection order. In the media picker, tap **Add** and then **Next**. To import files without creating a post, use **Settings → Media Library → Import Media**.
+2. Select items from the grid or import several from **Photos** or **Files**. The numbers show selection order. Tap **Next** to edit the post. **Settings → Media library** uses the same grid, filters and search. Tap a thumbnail there to manage the item, or choose **Removed** to restore it.
 3. In a new or existing post, tap **Reorder media** and drag the handles. The first item becomes the cover. You can also use the arrows beside any item to move it or make it the cover. Tap **Done** and save the post.
 
 ### Show or hide the profile note
