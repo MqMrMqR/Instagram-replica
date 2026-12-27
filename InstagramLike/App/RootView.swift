@@ -23,7 +23,8 @@ struct RootView: View {
         // can briefly collapse when a keyboard or a pushed chat is dismissed.
         GeometryReader { root in
             PreviewRootContent(accounts: session.accounts, social: session.social,
-                               safeArea: root.safeAreaInsets)
+                               safeArea: root.safeAreaInsets,
+                               pageHeight: root.size.height + root.safeAreaInsets.top + root.safeAreaInsets.bottom)
         }
     }
 }
@@ -32,6 +33,7 @@ private struct PreviewRootContent: View {
     @ObservedObject var accounts: AccountStore
     let social: PreviewSocialStore
     let safeArea: EdgeInsets
+    let pageHeight: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: AppTab = .home
     @State private var toast: String?
@@ -49,8 +51,9 @@ private struct PreviewRootContent: View {
                     Palette.background.ignoresSafeArea()
                     ZStack {
                         MainTabPages(selection: $tab, atRoot: router.path.isEmpty && !feed.creating,
-                                 commentsVisible: comments.post != nil, safeArea: safeArea,
+                                 commentsVisible: comments.post != nil, safeArea: safeArea, pageHeight: pageHeight,
                                  keyboardInset: keyboard ? safeArea.bottom : 0)
+                        .environment(\.scrollOwner, accounts.current.username)
                         .id(accounts.current.username)
                         .transition(reduceMotion ? .identity : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
                     }.animation(reduceMotion ? nil : Motion.account, value: accounts.current.username)
