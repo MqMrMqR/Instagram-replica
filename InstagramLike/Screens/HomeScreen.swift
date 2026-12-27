@@ -1,5 +1,4 @@
 import SwiftUI
-import PhotosUI
 
 extension StudioPost {
     enum Format { case post, reel, story }
@@ -54,6 +53,7 @@ struct CreationPresentation: ViewModifier {
     let canSwipe: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var travel: CGFloat = 0
+    @State private var importing = false
     private var transition: Animation? {
         reduceMotion ? nil : .timingCurve(0.23, 0.79, 0.22, 1, duration: 0.29)
     }
@@ -63,7 +63,7 @@ struct CreationPresentation: ViewModifier {
             let progress = min(1, max(0, (presented ? 1 : 0) + travel / width))
             ZStack {
                 if presented || travel > 0 {
-                    CreationGallery { presented = false }
+                    CreationGallery(busy: $importing) { presented = false }
                         .offset(x: width * (progress - 1) * 0.27)
                         .overlay(Color.black.opacity((1 - progress) * 0.32).ignoresSafeArea().allowsHitTesting(false))
                         .transition(reduceMotion ? .identity : .offset(x: -width * 0.27))
@@ -78,7 +78,7 @@ struct CreationPresentation: ViewModifier {
             .animation(transition, value: presented)
             .simultaneousGesture(DragGesture(minimumDistance: 18, coordinateSpace: .global)
                 .onChanged { value in
-                    guard !reduceMotion && (presented || (canSwipe && value.startLocation.x < 24)),
+                    guard !importing && !reduceMotion && (presented || (canSwipe && value.startLocation.x < 24)),
                           abs(value.translation.width) > abs(value.translation.height) * 1.45 else { return }
                     travel = presented ? min(0, value.translation.width) : max(0, value.translation.width)
                 }
@@ -97,88 +97,34 @@ struct CreationPresentation: ViewModifier {
 }
 
 private struct CreationGallery: View {
+    @Binding var busy: Bool
     let close: () -> Void
     @EnvironmentObject private var accounts: AccountStore
     @EnvironmentObject private var social: PreviewSocialStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var studio = PreviewStudio.shared
-    @State private var showBanner = false
     @State private var mode: Format = .post
-    @State private var filter: Filter = .all
-    @State private var selected: [String] = []
-    @State private var multiple = true
-    @State private var picker = false
-    @State private var pickedIDs: [String] = []
     @State private var note: NoteSelection?
     @State private var draft: StudioPost?
     @State private var editingID: Int?
     @State private var overrideRatio: Double?
     @State private var closeFriends = false
-    @State private var sheetItems: [PhotosPickerItem] = []
-    @State private var position = 0
-    private var importing: Bool { !sheetItems.isEmpty }
-    @State private var error: String?
-    @AppStorage("instagramlike.creation.dismissedTip") private var dismissedTip = false
-
     private enum Format: String, CaseIterable { case post = "Post", story = "Story", note = "Note", reel = "Reel" }
-    private enum Filter: String, CaseIterable { case all = "Recents", images = "Photos", videos = "Videos" }
-    private var library: [StudioMedia] {
-        studio.library.reversed().filter { item in
-            filter == .all || item.kind == (filter == .images ? "image" : "video")
-        }
-    }
+
     var body: some View {
         VStack(spacing: 0) {
-            top
-            if mode == .reel && !dismissedTip && showBanner {
-                intro.transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            shortcuts
-            selectors
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: 1), count: 3), spacing: 1) {
-                    PhotosPicker(selection: $sheetItems, maxSelectionCount: multiple ? nil : 1,
-                                 selectionBehavior: multiple ? .ordered : .default, matching: .any(of: [.images, .videos])) {
-                        Rectangle().fill(Color(white: 0.105)).aspectRatio(0.5625, contentMode: .fit)
-                            .overlay {
-                                if importing { ProgressView("\(position) of \(sheetItems.count)") }
-                                else { Image(systemName: "camera.fill").font(.system(size: 21)) }
-                            }
-                    }.disabled(importing).accessibilityLabel("Choose from Photos")
-                    ForEach(library) { media in thumbnail(media) }
-                }
-            }.scrollIndicators(.hidden)
-            formats
+            top.disabled(busy)
+            MediaLibraryBrowser(purpose: .create, busy: $busy, accept: continueEditing)
+            formats.disabled(busy)
         }
-        .disabled(importing)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea()).foregroundStyle(.white).buttonStyle(.plain)
-        .task {
-            guard !dismissedTip else { return }
-            do { try await Task.sleep(for: .milliseconds(210)) } catch { return }
-            withAnimation(reduceMotion ? nil : Motion.chrome) { showBanner = true }
-        }
-        .sheet(isPresented: $picker, onDismiss: {
-            addSelection(pickedIDs)
-            pickedIDs = []
-        }) { StudioMediaPicker(multiple: multiple) { item in pickedIDs.append(item.id) } }
+        .background(Palette.background.ignoresSafeArea()).foregroundStyle(.white).buttonStyle(.plain)
         .sheet(item: $note) { InboxNoteEditor(selection: $0) }
         .sheet(item: $draft, onDismiss: {
             if let id = editingID, studio.post(id) != nil { close() }
             editingID = nil
         }) { value in NavigationStack { StudioPostEditor(post: value, username: value.username) } }
-        .task(id: sheetItems) {
-            guard !sheetItems.isEmpty else { return }
-            let result = await MediaImportSource.save(sheetItems.map(MediaImportSource.photo), to: studio) { position = $0 }
-            guard !Task.isCancelled else { return }
-            sheetItems = []
-            error = result.warning
-            addSelection(result.items.map(\.id))
-        }
-        .alert("Couldn’t import media", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK", role: .cancel) { error = nil }
-        } message: { Text(error ?? "") }
-        .accessibilityAction(.escape, close)
+        .accessibilityAction(.escape) { if !busy { close() } }
     }
     private var top: some View {
         ZStack {
@@ -189,72 +135,17 @@ private struct CreationGallery: View {
                 Menu {
                     Toggle("Close Friends only", isOn: $closeFriends)
                     Button("Edit your note", systemImage: "text.bubble") { note = social.selectNote(accounts.current.username) }
-                    Button("Import from Files or Photos", systemImage: "folder") { picker = true }
+                    Menu("Aspect ratio", systemImage: "aspectratio") {
+                        Button("Automatic") { overrideRatio = nil }
+                        Button("Portrait 9:16") { overrideRatio = 0.5625 }
+                        Button("Portrait 4:5") { overrideRatio = 0.8 }
+                        Button("Square") { overrideRatio = 1 }
+                        Button("Landscape 16:9") { overrideRatio = 16.0 / 9 }
+                    }
                 } label: { Image(systemName: "gearshape").font(.system(size: 21)).frame(width: 40, height: 44) }
                 .accessibilityLabel("Creation options")
             }.padding(.horizontal, 11)
         }.frame(height: 54)
-    }
-    private var intro: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Make your next reel in one flow").font(.system(size: 15, weight: .semibold))
-                    Text("Choose clips or photos, adjust the crop and add a caption.").font(.system(size: 13))
-                        .lineLimit(3).foregroundStyle(.white.opacity(0.83))
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "rectangle.split.2x2").font(.system(size: 42, weight: .ultraLight))
-                    .foregroundStyle(LinearGradient(colors: [.orange, .pink, .purple], startPoint: .topTrailing, endPoint: .bottomLeading))
-            }.padding(.trailing, 10)
-            Button { picker = true } label: {
-                Text("Choose media").font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
-                    .frame(maxWidth: .infinity).frame(height: 32).background(.white, in: RoundedRectangle(cornerRadius: 7))
-            }
-        }.padding(.horizontal, 23).padding(.vertical, 16)
-            .overlay(alignment: .topTrailing) {
-                Button { withAnimation(reduceMotion ? nil : Motion.chrome) { dismissedTip = true } } label: {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 34, height: 29)
-                }.accessibilityLabel("Dismiss tip")
-            }
-    }
-    private var shortcuts: some View {
-        HStack(spacing: 8) {
-            Button { picker = true } label: { Label("Add media", systemImage: "photo.on.rectangle") }
-            Menu {
-                Button("Portrait 9:16") { overrideRatio = 0.5625 }
-                Button("Portrait 4:5") { overrideRatio = 0.8 }
-                Button("Square") { overrideRatio = 1 }
-                Button("Landscape 16:9") { overrideRatio = 16.0 / 9 }
-            } label: { Label("Templates", systemImage: "square.on.square") }
-            Spacer()
-        }.font(.system(size: 12, weight: .medium))
-            .buttonStyle(GalleryShortcutStyle()).padding(.horizontal, 13).frame(height: 51)
-    }
-    private var selectors: some View {
-        HStack {
-            Menu {
-                Picker("Media", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(filter.rawValue).font(.system(size: 15, weight: .semibold))
-                    InstagramIcon(symbol: "chevron.down", size: 10)
-                }
-            }
-            Spacer()
-            if !selected.isEmpty {
-                Button("Next (\(selected.count))", action: continueEditing).font(.system(size: 14, weight: .semibold))
-                    .padding(.horizontal, 16).frame(height: 32).background(Palette.actionBlue, in: Capsule())
-            } else {
-                Button { multiple.toggle() } label: {
-                    Label(multiple ? "Multiple" : "Single", systemImage: multiple ? "square.on.square" : "square")
-                        .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 10).frame(height: 30)
-                        .foregroundStyle(multiple ? .black : .white).background(multiple ? .white : Palette.surface, in: Capsule())
-                }
-            }
-        }.frame(height: 51).padding(.horizontal, 16)
     }
     private var formats: some View {
         HStack(spacing: 19) {
@@ -270,55 +161,14 @@ private struct CreationGallery: View {
         }.frame(maxWidth: .infinity).frame(height: 52)
             .background(Palette.background.ignoresSafeArea(edges: .bottom)).selectionFeedback(trigger: mode)
     }
-    private func thumbnail(_ item: StudioMedia) -> some View {
-        let index = selected.firstIndex(of: item.id)
-        return Button { select(item.id) } label: {
-            Rectangle().fill(Palette.field).aspectRatio(0.5625, contentMode: .fit)
-                .overlay { MediaThumbnail(content: studio.content(item.id)) }.clipped()
-                .overlay { if index != nil { Color.black.opacity(0.21) } }
-                .overlay(alignment: .topTrailing) {
-                    if multiple {
-                        Circle().fill(index == nil ? .white.opacity(0.34) : Palette.actionBlue)
-                            .frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white.opacity(0.7)))
-                            .overlay { if let index { Text(String(index + 1)).font(.system(size: 12, weight: .bold)) } }
-                            .padding(5)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if item.kind == "video" { InstagramIcon(symbol: "play.rectangle.fill", size: 17).padding(7).shadow(radius: 3) }
-                }.contentShape(Rectangle())
-        }.accessibilityLabel(item.title).accessibilityAddTraits(index == nil ? [] : .isSelected)
-    }
-    private func addSelection(_ ids: [String]) {
-        guard let first = ids.first else { return }
-        filter = .all
-        if !multiple { select(first); return }
-        var existing = Set(selected)
-        selected += ids.filter { existing.insert($0).inserted }
-    }
-    private func select(_ id: String) {
-        if !multiple {
-            selected = [id]
-            continueEditing()
-            selected = []
-        } else if let index = selected.firstIndex(of: id) { selected.remove(at: index) }
-        else { selected.append(id) }
-    }
-    private func continueEditing() {
+    private func continueEditing(_ items: [StudioMedia]) {
         let format: StudioPost.Format = mode == .reel ? .reel : (mode == .story ? .story : .post)
         var value = StudioPost.draft(format, author: accounts.current.username)
-        value.mediaIDs = selected
+        value.mediaIDs = items.map(\.id)
         value.closeFriendsOnly = closeFriends
         if let overrideRatio { value.aspectRatio = overrideRatio }
         editingID = value.id
         draft = value
-    }
-}
-
-private struct GalleryShortcutStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.padding(.horizontal, 8).frame(height: 32)
-            .background(Color(white: configuration.isPressed ? 0.21 : 0.105), in: RoundedRectangle(cornerRadius: 7))
     }
 }
 

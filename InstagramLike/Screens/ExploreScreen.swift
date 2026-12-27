@@ -304,7 +304,7 @@ struct ExploreScreen: View {
                 }.frame(minHeight: 58).contentShape(Rectangle())
             }.buttonStyle(.plain)
             if follow && profile.username != owner {
-                Button { studio.setFollowing(!following, username: profile.username, owner: owner) } label: {
+                Button { studio.toggleFollowing(profile.username, owner: owner) } label: {
                     Text(following ? "Following" : studio.followButtonTitle(profile.username, owner: owner))
                         .font(.system(size: 13, weight: .semibold)).frame(width: 97, height: 32)
                         .background(following ? Palette.surface : Palette.actionBlue, in: RoundedRectangle(cornerRadius: 8))
@@ -433,12 +433,7 @@ struct ExplorePostDetail: View {
                 }
             }.background(Palette.background).toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: PreviewRoute.self) { route in RouteScreen(route: route) }
-                .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { value in
-                    guard router.path.isEmpty, comments.post == nil,
-                          value.startLocation.x < 24, value.translation.width > 80,
-                          value.translation.width > abs(value.translation.height) * 1.5 else { return }
-                    dismiss()
-                })
+                .mediaSwipeBack(enabled: router.path.isEmpty && comments.post == nil) { dismiss() }
                 .accessibilityAction(.escape) { dismiss() }
         }.fullWidthComments(comments).environmentObject(comments).environmentObject(accounts).environmentObject(social).environmentObject(router)
             .foregroundStyle(.white).preferredColorScheme(.dark)

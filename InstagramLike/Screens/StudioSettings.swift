@@ -506,6 +506,7 @@ struct StudioAccountEditor: View {
                 TextField("Category", text: optional($profile.category))
                 TextField("Website", text: optional($profile.website)).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Toggle("Verified", isOn: $profile.verified)
+                PrivateAccountToggle(preferences: $preferences)
             }
             counts
             if let username = originalUsername {
@@ -731,6 +732,8 @@ private struct EditProfilePage: View {
                         } footer: { Text("Switch on Override to freeze one total. Return to Edit profile and tap Save.") }
                     }.navigationTitle("Profile counts").navigationBarTitleDisplayMode(.inline)
                 }
+                PrivateAccountToggle(preferences: $preferences).padding(.vertical, 10)
+                Divider()
                 link("Profile display") { visibility }
                 link("Posts and stories") {
                     List {
@@ -794,6 +797,20 @@ private struct EditProfilePage: View {
                 Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Palette.muted)
             }.frame(minHeight: 48).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+private struct PrivateAccountToggle: View {
+    @Binding var preferences: AccountPreferences
+    var body: some View {
+        Toggle(isOn: Binding(get: { preferences.requiresApproval == true },
+                             set: { preferences.requiresApproval = $0 ? true : nil })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Private account")
+                Text("Approve new followers in Activity. Only followers can see your posts, stories and notes. Going public clears pending requests.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }.tint(Palette.actionBlue)
     }
 }
 
@@ -991,20 +1008,11 @@ struct StudioActivityEditor: View {
     }
 }
 struct StudioMediaLibrary: View {
-    @ObservedObject private var studio = PreviewStudio.shared
-    @State private var adding = false
-    @State private var selected: StudioMedia?
+    @State private var busy = false
     var body: some View {
-        List {
-            Button("Import Media", systemImage: "plus") { adding = true }
-            ForEach(studio.allMedia) { item in
-                Button { selected = item } label: {
-                    HStack { MediaThumbnail(content: studio.content(item.id)).frame(width: 50, height: 65).clipped(); VStack(alignment: .leading) { Text(item.title); Text((studio.state.hiddenMediaIDs ?? []).contains(item.id) ? "Removed · tap to restore" : item.imported ? "Imported" : "Bundled sample").font(.caption).foregroundStyle(.secondary) } }
-                }
-            }
-        }.navigationTitle("Media Library")
-            .sheet(isPresented: $adding) { StudioMediaPicker(libraryOnly: true) { _ in } }
-            .sheet(item: $selected) { StudioMediaEditor(item: $0) }
+        MediaLibraryBrowser(purpose: .manage, busy: $busy) { _ in }
+            .navigationTitle("Media Library").navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(busy).interactiveDismissDisabled(busy)
     }
 }
 struct StudioMediaEditor: View {
@@ -1131,116 +1139,213 @@ struct StudioMediaPicker: View {
     var cropMode: StudioCropMode?
     var sendingAsReel: Binding<Bool>?
     var multiple = false
-    var libraryOnly = false
     let selected: (StudioMedia) -> Void
-    @ObservedObject private var studio = PreviewStudio.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var photos: [PhotosPickerItem] = []
-    @State private var sources: [MediaImportSource] = []
-    @State private var importing = false
-    @State private var position = 0
-    @State private var picks: [StudioMedia] = []
-    @State private var error: String?
+    @State private var busy = false
     @State private var crop: StudioCropRequest?
     @State private var croppedSelection: StudioMedia?
-    private var busy: Bool { !sources.isEmpty }
-    private var batch: Bool { multiple || libraryOnly }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    if let sendingAsReel { Toggle("Send as Reel", isOn: sendingAsReel) }
-                    PhotosPicker(selection: $photos, maxSelectionCount: batch ? nil : 1,
-                                 selectionBehavior: batch ? .ordered : .default,
-                                 matching: onlyImages ? .images : .any(of: [.images, .videos])) {
-                        Label("Import from Photos", systemImage: "photo.on.rectangle")
-                    }
-                    Button("Import from Files", systemImage: "folder") { importing = true }
-                    if busy {
-                        ProgressView("Saving \(position) of \(sources.count)…", value: Double(max(0, position - 1)), total: Double(sources.count))
-                    }
-                    if let error { Text(error).font(.callout).foregroundStyle(.red) }
-                    if libraryOnly {
-                        Text("Choose photos and videos together. Each file can be up to 40 MB.")
-                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            VStack(spacing: 0) {
+                if let sendingAsReel { Toggle("Send as Reel", isOn: sendingAsReel).padding(.horizontal) }
+                MediaLibraryBrowser(purpose: multiple ? .append : .single, onlyImages: onlyImages, busy: $busy) { items in
+                    if cropMode != nil, let item = items.first, item.kind == "image" {
+                        crop = StudioCropRequest(content: PreviewStudio.shared.content(item.id), title: item.title)
                     } else {
-                        grid
-                    }
-                }.padding(16)
-            }
-            .navigationTitle(libraryOnly ? "Import Media" : "Media").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) }
-                if multiple {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Add (\(picks.count))") {
-                            picks.forEach(selected)
-                            dismiss()
-                        }.disabled(busy || picks.isEmpty)
+                        items.forEach(selected)
+                        dismiss()
                     }
                 }
-            }
-            .disabled(busy)
+            }.navigationTitle("Media Library").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) }
+                }
         }.preferredColorScheme(.dark).interactiveDismissDisabled(busy)
-            .onChange(of: photos) { _, items in
-                if !items.isEmpty { sources = items.map(MediaImportSource.photo) }
-            }
-            .fileImporter(isPresented: $importing, allowedContentTypes: onlyImages ? [.image] : [.image, .movie],
-                          allowsMultipleSelection: batch) { result in
-                do { sources = try result.get().map(MediaImportSource.file) }
-                catch { self.error = error.localizedDescription }
-            }
-            .task(id: sources) {
-                guard !sources.isEmpty else { return }
-                error = nil
-                let result = await MediaImportSource.save(sources, to: studio) { position = $0 }
-                guard !Task.isCancelled else { return }
-                photos = []
-                sources = []
-                error = result.warning
-                if libraryOnly {
-                    if error == nil { dismiss() }
-                } else if multiple {
-                    picks.append(contentsOf: result.items)
-                } else if cropMode != nil, let item = result.items.first {
-                    choose(item)
-                }
-            }
             .fullScreenCover(item: $crop, onDismiss: {
                 if let item = croppedSelection { croppedSelection = nil; selected(item); dismiss() }
             }) { request in
                 StudioImageCropper(request: request, mode: cropMode ?? .post) { item, _ in croppedSelection = item }
             }
     }
-    private var grid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 6) {
-            ForEach(studio.library.reversed().filter { !onlyImages || $0.kind == "image" }) { item in
-                let index = picks.firstIndex { $0.id == item.id }
-                Button { choose(item) } label: {
-                    Rectangle().fill(Palette.field).aspectRatio(0.8, contentMode: .fit)
-                        .overlay { MediaThumbnail(content: studio.content(item.id)) }.clipped()
-                        .overlay(alignment: .bottomLeading) { if item.kind == "video" { Image(systemName: "play.fill").padding(7).shadow(radius: 2) } }
-                        .overlay(alignment: .topTrailing) {
-                            if multiple {
-                                Circle().fill(index == nil ? .black.opacity(0.25) : Palette.actionBlue)
-                                    .frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white))
-                                    .overlay { if let index { Text(String(index + 1)).font(.caption.bold()) } }.padding(5)
-                            }
-                        }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(item.title)
-                    .accessibilityValue(index.map { "Selected, position \($0 + 1)" } ?? "")
-                    .accessibilityAddTraits(index == nil ? [] : .isSelected)
+}
+
+// Every entry point uses the same ordering, filters, thumbnail geometry and import pipeline.
+struct MediaLibraryBrowser: View {
+    enum Purpose { case create, manage, append, single }
+    enum Filter: String, CaseIterable {
+        case recent = "Recents", photos = "Photos", videos = "Videos", imported = "Imported", removed = "Removed"
+    }
+
+    let purpose: Purpose
+    var onlyImages = false
+    @Binding var busy: Bool
+    let accept: ([StudioMedia]) -> Void
+    @ObservedObject private var studio = PreviewStudio.shared
+    @State private var filter = Filter.recent
+    @State private var query = ""
+    @State private var searching = false
+    @State private var multiple = true
+    @State private var picks: [StudioMedia] = []
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var sources: [MediaImportSource] = []
+    @State private var importingFiles = false
+    @State private var position = 0
+    @State private var error: String?
+    @State private var editing: StudioMedia?
+    @State private var importedCount = 0
+    @FocusState private var focused: Bool
+
+    private var batch: Bool { purpose == .append || (purpose == .create && multiple) }
+    private var multiImport: Bool { batch || purpose == .manage }
+    static func filtered(_ items: [StudioMedia], hidden: Set<String>, filter: Filter,
+                         onlyImages: Bool, query: String) -> [StudioMedia] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return items.reversed().filter { item in
+            guard hidden.contains(item.id) == (filter == .removed),
+                  !onlyImages || item.kind == "image",
+                  term.isEmpty || item.title.localizedCaseInsensitiveContains(term) else { return false }
+            switch filter {
+            case .recent, .removed: return true
+            case .photos: return item.kind == "image"
+            case .videos: return item.kind == "video"
+            case .imported: return item.imported
             }
         }
     }
-    private func choose(_ item: StudioMedia) {
-        if multiple {
-            if let index = picks.firstIndex(where: { $0.id == item.id }) { picks.remove(at: index) }
+    var body: some View {
+        let items = Self.filtered(studio.allMedia, hidden: Set(studio.state.hiddenMediaIDs ?? []),
+                                  filter: filter, onlyImages: onlyImages, query: query)
+        VStack(spacing: 0) {
+            controls
+            if searching {
+                TextField("Search media by title", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused)
+                    .padding(10).background(Palette.field, in: Capsule()).padding(.horizontal, 12).padding(.bottom, 8)
+            }
+            if busy {
+                ProgressView("Saving \(position) of \(sources.count)…", value: Double(max(0, position - 1)), total: Double(max(1, sources.count)))
+                    .padding(.horizontal).padding(.bottom, 8)
+            } else if purpose == .manage {
+                Text(importedCount > 0 ? "Added \(importedCount) to your library" : "Tap an item to rename, remove or restore it.")
+                    .font(.footnote).foregroundStyle(Palette.muted).padding(.bottom, 10)
+            }
+            if items.isEmpty {
+                ContentUnavailableView(query.isEmpty ? "No media here" : "No matches", systemImage: "photo.on.rectangle",
+                    description: Text(query.isEmpty ? "Choose Photos or Files to import media." : "Try another title or filter."))
+                    .frame(maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+                        ForEach(items) { item in tile(item) }
+                    }
+                }.id(filter).scrollDismissesKeyboard(.immediately)
+            }
+        }
+        .background(Palette.background).foregroundStyle(.white).disabled(busy)
+        .onChange(of: photos) { _, items in
+            if !items.isEmpty { sources = items.map(MediaImportSource.photo) }
+        }
+        .fileImporter(isPresented: $importingFiles, allowedContentTypes: onlyImages ? [.image] : [.image, .movie],
+                      allowsMultipleSelection: multiImport) { result in
+            do { sources = try result.get().map(MediaImportSource.file) }
+            catch { self.error = error.localizedDescription }
+        }
+        .task(id: sources) {
+            guard !sources.isEmpty else { return }
+            busy = true
+            let result = await MediaImportSource.save(sources, to: studio) { position = $0 }
+            guard !Task.isCancelled else { return }
+            busy = false
+            photos = []
+            sources = []
+            error = result.warning
+            guard !result.items.isEmpty else { return }
+            filter = .recent
+            query = ""
+            searching = false
+            if purpose == .manage { importedCount = result.items.count }
+            else if batch { picks.append(contentsOf: result.items) }
+            else { accept(result.items) }
+        }
+        .sheet(item: $editing) { item in StudioMediaEditor(item: item) }
+        .alert("Media import", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) { error = nil }
+        } message: { Text(error ?? "") }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                PhotosPicker(selection: $photos, maxSelectionCount: multiImport ? nil : 1,
+                             selectionBehavior: multiImport ? .ordered : .default,
+                             matching: onlyImages ? .images : .any(of: [.images, .videos])) {
+                    Label("Photos", systemImage: "photo.on.rectangle")
+                }.accessibilityLabel("Import from Photos")
+                Button("Files", systemImage: "folder") { importingFiles = true }.accessibilityLabel("Import from Files")
+                Spacer()
+                Button {
+                    searching.toggle()
+                    focused = searching
+                    if !searching { query = "" }
+                } label: { Image(systemName: searching ? "xmark" : "magnifyingglass").frame(width: 24) }
+                .accessibilityLabel(searching ? "Close search" : "Search media")
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).font(.system(size: 14, weight: .medium))
+            HStack {
+                Menu {
+                    Picker("Media", selection: $filter) {
+                        ForEach(Filter.allCases.filter { ($0 != .removed || purpose == .manage) && ($0 != .videos || !onlyImages) }, id: \.self) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(filter.rawValue).font(.headline)
+                        Image(systemName: "chevron.down").font(.caption.bold())
+                    }
+                }
+                Spacer()
+                if !picks.isEmpty {
+                    Button("Clear") { picks.removeAll() }.font(.subheadline).foregroundStyle(Palette.muted)
+                    Button((purpose == .create ? "Next" : "Add") + " (\(picks.count))") { accept(picks) }
+                        .font(.subheadline.bold()).padding(.horizontal, 14).frame(height: 34)
+                        .background(Palette.actionBlue, in: Capsule())
+                } else if purpose == .create {
+                    Button { multiple.toggle() } label: {
+                        Label(multiple ? "Multiple" : "Single", systemImage: multiple ? "square.on.square" : "square")
+                            .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(height: 34)
+                            .foregroundStyle(multiple ? .black : .white).background(multiple ? .white : Palette.surface, in: Capsule())
+                    }
+                }
+            }.buttonStyle(.plain).frame(minHeight: 38)
+        }.padding(.horizontal, 14).padding(.vertical, 8)
+    }
+
+    private func tile(_ item: StudioMedia) -> some View {
+        let index = picks.firstIndex { $0.id == item.id }
+        return Button {
+            focused = false
+            if purpose == .manage { importedCount = 0; editing = item }
+            else if !batch { accept([item]) }
+            else if let index { picks.remove(at: index) }
             else { picks.append(item) }
-        } else if cropMode != nil && item.kind == "image" {
-            crop = StudioCropRequest(content: studio.content(item.id), title: item.title)
-        } else { selected(item); dismiss() }
+        } label: {
+            Rectangle().fill(Palette.field).aspectRatio(0.8, contentMode: .fit)
+                .overlay { MediaThumbnail(content: studio.content(item.id)) }.clipped()
+                .overlay { if index != nil { Color.black.opacity(0.26) } }
+                .overlay(alignment: .bottomLeading) {
+                    if item.kind == "video" { Image(systemName: "play.fill").padding(7).shadow(radius: 2) }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if batch {
+                        Circle().fill(index == nil ? .black.opacity(0.25) : Palette.actionBlue)
+                            .frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white))
+                            .overlay { if let index { Text(String(index + 1)).font(.caption.bold()) } }.padding(5)
+                    }
+                }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(item.title)
+            .accessibilityValue(index.map { "Selected, position \($0 + 1)" } ?? "")
+            .accessibilityAddTraits(index == nil ? [] : .isSelected)
     }
 }
 

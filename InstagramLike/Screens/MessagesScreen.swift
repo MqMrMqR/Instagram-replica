@@ -58,26 +58,38 @@ struct MessagesScreen: View {
     var body: some View {
         let contacts = candidates
         let visible = contacts.filter(matches)
+        let hideSearch = !searching && feed.isCompact(.messages)
         VStack(spacing: 0) {
             header(contacts)
             search
+                .frame(height: hideSearch ? 0 : nil, alignment: .bottom)
+                .opacity(hideSearch ? 0 : 1).clipped()
+                .allowsHitTesting(!hideSearch).accessibilityHidden(hideSearch)
+                .animation(reduceMotion ? nil : Motion.chrome, value: hideSearch)
             ScrollViewReader { reader in
                 List {
                     if !searching {
-                        VStack(alignment: .leading, spacing: 0) {
-                            InboxNoteRail(openNote: { selectedNote = social.selectNote($0) }, openMap: {
-                                zoomMap = true; showMap = true
-                            }, mapSpace: mapSpace)
-                            if professional { filters(contacts).padding(.bottom, 8) }
-                            else { personalFilters(contacts) }
-                        }.inboxListRow().id("inbox-start")
+                        InboxNoteRail(openNote: { selectedNote = social.selectNote($0) }, openMap: {
+                            zoomMap = true; showMap = true
+                        }, mapSpace: mapSpace)
+                        .inboxListRow().id("inbox-start")
                     }
-                    ForEach(visible) { contact in
-                        conversation(contact).inboxListRow()
+                    Section {
+                        ForEach(visible) { contact in
+                            conversation(contact).inboxListRow()
+                        }
+                        if visible.isEmpty { emptyInbox.inboxListRow() }
+                    } header: {
+                        if !searching {
+                            Group {
+                                if professional { filters(contacts).padding(.bottom, 8) }
+                                else { personalFilters(contacts) }
+                            }
+                            .textCase(nil).frame(maxWidth: .infinity)
+                            .background(Palette.background).listRowInsets(EdgeInsets())
+                        }
                     }
-                    if visible.isEmpty { emptyInbox.inboxListRow() }
                 }
-
                 .listStyle(.plain).scrollContentBackground(.hidden)
                 .contentMargins(.top, 0, for: .scrollContent).contentMargins(.bottom, 86, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately).scrollIndicators(.hidden)

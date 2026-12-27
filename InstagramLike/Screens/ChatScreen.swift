@@ -16,6 +16,8 @@ struct ChatScreen: View {
     @State private var mediaPreview: Int?
     @State private var attachmentAsReel = false
     @State private var showJump = false
+    @State private var followKeyboard = false
+    @GestureState private var backTravel: CGFloat = 0
     @State private var positionedAtLatest = false
     @State private var editing: PreviewMessage?
     @State private var deleting: UUID?
@@ -40,7 +42,7 @@ struct ChatScreen: View {
                                 messageRow(at: index, in: messages, availableWidth: viewport.size.width).id(message.id)
                             }
                             if let last = messages.last, last.outgoing {
-                                TimelineView(.periodic(from: .now, by: 60)) { context in Text("Sent · " + PreviewTime.age(last.date, now: context.date)) }.font(.system(size: 11)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 16).padding(.top, 5)
+                                TimelineView(.periodic(from: .now, by: 60)) { context in Text((last.readAt == nil ? "Sent · " : "Seen · ") + PreviewTime.age(last.readAt ?? last.date, now: context.date)) }.font(.system(size: 11)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 16).padding(.top, 5)
                             }
                             Color.clear.frame(height: 1).id("bottom")
                         }.padding(.bottom, 5).background {
@@ -61,7 +63,7 @@ struct ChatScreen: View {
                             withTransaction(transaction) { proxy.scrollTo("bottom", anchor: .bottom) }
                             await Task.yield(); positionedAtLatest = true
                         }
-                        .scrollDismissesKeyboard(.immediately)
+                        .scrollDismissesKeyboard(.interactively)
                         .contentShape(Rectangle()).onTapGesture { typing = false; KeyboardDismissal.dismiss() }
                         .onPreferenceChange(ChatFramesKey.self) { frames in
                             guard positionedAtLatest, let bottom = frames.contentBottom, let viewportBottom = frames.viewportBottom else { return }
@@ -78,7 +80,20 @@ struct ChatScreen: View {
                             focusMessage = nil
                         }
                         .onChange(of: typing) { _, focused in
-                            if focused { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                            followKeyboard = focused && !showJump
+                        }
+                        .task(id: viewport.size.height) {
+                            // The focus event precedes the keyboard resize. Anchor
+                            // after layout, unless reading an older message.
+                            guard positionedAtLatest, typing, followKeyboard else { return }
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            var transaction = Transaction()
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) { proxy.scrollTo("bottom", anchor: .bottom) }
+                        }
+                        .onChange(of: showJump) { _, visible in
+                            if !visible && typing { followKeyboard = true }
                         }
                     if showJump {
                         HStack {
@@ -96,8 +111,14 @@ struct ChatScreen: View {
                 }
             }
             header
-        }.safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(conversationSwipe)
+        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .background { ConversationBackdrop(night: night).ignoresSafeArea() }
+            .offset(x: reduceMotion ? 0 : min(96, backTravel * 0.42))
+            .animation(reduceMotion || backTravel > 0 ? nil : .easeOut(duration: 0.16), value: backTravel)
+            .accessibilityAction(.escape) { dismiss() }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: $editing) { item in EditChatMessageSheet(username: username, message: item) }
             .sheet(item: $selectedNote) { InboxNoteEditor(selection: $0) }
@@ -167,13 +188,31 @@ struct ChatScreen: View {
             }
     }
 
+    // The hidden navigation bar can disable the system edge recognizer.
+    // Observe the entire thread once, excluding the editable composer.
+    private var conversationSwipe: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($backTravel) { value, distance, _ in
+                guard ChatSwipe.isHorizontal(value.translation) else { return }
+                let allowance: CGFloat = value.startLocation.x <= ChatSwipe.edge ? 0 : 64
+                distance = max(0, value.translation.width - allowance)
+            }
+            .onChanged { _ in followKeyboard = false }
+            .onEnded { value in
+                guard ChatSwipe.goesBack(value), panel == nil, mediaPreview == nil,
+                      editing == nil, selectedNote == nil, deleting == nil else { return }
+                typing = false
+                dismiss()
+            }
+    }
+
     private func beginReply(_ message: PreviewMessage) {
         replyID = message.id
         replyTo = message.text
         typing = true
     }
     private func send(_ value: String) {
-        social.send(value, to: username, replyTo: replyTo, replyID: replyID)
+        guard social.send(value, to: username, replyTo: replyTo, replyID: replyID) else { return }
         draft = ""
         replyID = nil
         replyTo = nil
@@ -216,8 +255,20 @@ struct ChatScreen: View {
         return HStack(alignment: .bottom, spacing: 12) {
             if message.outgoing { Spacer(minLength: message.attachment == nil ? 48 : 8) }
             else if !nextSame {
-                Button { router.open(.profile(username)) } label: { AccountAvatar(profile: profile, size: 28) }
-                    .buttonStyle(.plain).accessibilityLabel("Open sender profile")
+                // SwiftUI can resolve a short, cancelled edge pan as a tap
+                // when the avatar moves with the thread. Check screen travel.
+                AccountAvatar(profile: profile, size: 28)
+                    .contentShape(Circle())
+                    .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .onEnded { value in
+                            guard value.startLocation.x >= 12,
+                                  hypot(value.translation.width, value.translation.height) < 10 else { return }
+                            router.open(.profile(username))
+                        })
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Open sender profile")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { router.open(.profile(username)) }
             }
             else { Color.clear.frame(width: 28, height: 28) }
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: 4) {
@@ -251,7 +302,9 @@ struct ChatScreen: View {
                     .modifier(SwipeToReply(outgoing: message.outgoing) { beginReply(message) })
                     .contextMenu {
                         Button("Reply", systemImage: "arrowshape.turn.up.left") { beginReply(message) }
-                        Button("Edit", systemImage: "pencil") { typing = false; editing = message }
+                        if message.canEdit {
+                            Button("Edit", systemImage: "pencil") { typing = false; editing = message }
+                        }
                         Button("Delete", systemImage: "trash", role: .destructive) { typing = false; deleting = message.id }
                         ForEach(["❤️", "😂", "😢", "🔥"], id: \.self) { emoji in
                             Button(emoji) { social.react(emoji, to: message.id, in: username) }
@@ -575,6 +628,16 @@ private struct ChatControlsSheet: View {
         NavigationStack {
             Form {
                 Section("Message Direction") {
+                    if social.canLink(username) {
+                        Toggle("Local account sync", isOn: Binding(
+                            get: { social.chatSettings(username).manualOnly != true },
+                            set: { enabled in social.customizeChat(username) { $0.manualOnly = !enabled } }
+                        ))
+                        Text(social.syncEnabled(username)
+                             ? "New outgoing messages reach the other saved profile. Linked messages share read receipts, edits and reactions. Earlier history stays separate."
+                             : "New messages stay in this inbox until both profiles enable sync.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     Toggle("Send as This Person", isOn: Binding(get: { social.isIncoming(username) }, set: { social.setIncoming($0, username: username) }))
                     Text("New messages, photos, videos, and Reels appear as incoming from this person. Turn off to send as yourself. Existing messages are unchanged. This setting is saved for this conversation.").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -661,6 +724,24 @@ private enum ConversationTimestamp {
     }
 }
 
+private enum ChatSwipe {
+    static let edge: CGFloat = 32
+
+    static func isHorizontal(_ delta: CGSize) -> Bool {
+        delta.width > abs(delta.height) * 1.55
+    }
+
+    static func goesBack(_ value: DragGesture.Value) -> Bool {
+        let dx = value.translation.width
+        guard isHorizontal(value.translation), value.predictedEndTranslation.width >= dx * 0.7 else { return false }
+        // Keep short swipes starting on incoming bubbles available for replies.
+        if value.startLocation.x <= edge {
+            return dx >= 64 || (dx >= 30 && value.predictedEndTranslation.width > 135)
+        }
+        return dx >= 112 || (dx >= 86 && value.predictedEndTranslation.width > 210)
+    }
+}
+
 private struct SwipeToReply: ViewModifier {
     let outgoing: Bool
     let action: () -> Void
@@ -678,11 +759,11 @@ private struct SwipeToReply: ViewModifier {
             .simultaneousGesture(DragGesture(minimumDistance: 18, coordinateSpace: .global)
                 .updating($shift) { value, offset, _ in
                     let dx = sign * value.translation.width
-                    if value.startLocation.x > 28, dx > abs(value.translation.height) * 1.45 { offset = min(58, dx * 0.8) }
+                    if value.startLocation.x > ChatSwipe.edge, dx > abs(value.translation.height) * 1.45 { offset = min(58, dx * 0.8) }
                 }
                 .onEnded { value in
                     let dx = sign * value.translation.width
-                    if value.startLocation.x > 28, dx > 55, dx > abs(value.translation.height) * 1.45 { action() }
+                    if value.startLocation.x > ChatSwipe.edge, !ChatSwipe.goesBack(value), dx > 55, dx > abs(value.translation.height) * 1.45 { action() }
                 })
             .accessibilityAction(named: "Reply", action)
     }

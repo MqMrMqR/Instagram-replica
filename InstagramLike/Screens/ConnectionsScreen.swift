@@ -127,7 +127,7 @@ struct ConnectionsScreen: View {
             if name != accounts.current.username {
                 Button {
                     if messageAction { router.open(.chat(name)) }
-                    else { studio.setFollowing(!following, username: name, owner: accounts.current.username) }
+                    else { studio.toggleFollowing(name, owner: accounts.current.username) }
                 } label: {
                     Text(actionTitle).font(.system(size: 14, weight: .semibold)).frame(width: 104, height: 32)
                         .background(messageAction || following ? Palette.surface : Color(red: 0.28, green: 0.35, blue: 1), in: RoundedRectangle(cornerRadius: 8))

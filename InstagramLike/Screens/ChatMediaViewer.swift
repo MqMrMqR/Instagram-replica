@@ -45,7 +45,7 @@ struct ChatMediaViewer: View {
             GeometryReader { geometry in
                 ZStack(alignment: .bottomLeading) {
                     Color.black
-                    MediaView(content: content, isActive: !share && !options && !profile && !addMedia && comments.post == nil, isPlaying: playing, isMuted: muted, fit: true, seekRequest: seek, onProgress: { progress = $0 })
+                    MediaView(content: content, isActive: !share && !options && !profile && !addMedia, isPlaying: playing && comments.post == nil, isMuted: muted, fit: true, seekRequest: seek, onProgress: { progress = $0 })
                         .doubleTapLike(target: .reel, onSingleTap: { if typing { typing = false } else if case .localVideo = content { playing.toggle() } }) { like(true) }
                     if !playing, case .localVideo = content { Image(systemName: "play.fill").font(.system(size: 44)).frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false) }
                     LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom).allowsHitTesting(false)
@@ -63,6 +63,8 @@ struct ChatMediaViewer: View {
             }
             replyBar.padding(.horizontal, 16).padding(.vertical, 10)
         }.foregroundStyle(.white).background(.black).toolbar(.hidden, for: .navigationBar)
+            .mediaSwipeBack(enabled: comments.post == nil && !typing) { dismiss() }
+            .accessibilityAction(.escape) { dismiss() }
             .fullWidthComments(comments).environmentObject(comments)
             .fullScreenCover(isPresented: $share) { PreviewShareSheet(post: post) }
             .fullScreenCover(isPresented: $options) { PostOptionsSheet(authorUsername: post.username, postID: sharedPost?.id) }
@@ -96,7 +98,7 @@ struct ChatMediaViewer: View {
                     }
                 }.buttonStyle(.plain)
                 Button(studio.followButtonTitle(post.username, owner: accounts.current.username)) {
-                    studio.setFollowing(!studio.follows(post.username, owner: accounts.current.username), username: post.username, owner: accounts.current.username)
+                    studio.toggleFollowing(post.username, owner: accounts.current.username)
                 }.font(.system(size: 13, weight: .semibold)).padding(.horizontal, 10).padding(.vertical, 6).overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.4)))
             }
             LinkedText(value: post.caption).font(.system(size: 14)).lineLimit(2)
@@ -135,6 +137,9 @@ struct ChatMediaViewer: View {
     }
     private func sendReply() {
         guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        social.send(draft, to: username, replyTo: "Shared media · @" + post.username); draft = ""; typing = false; sent = true
+        guard social.send(draft, to: username, replyTo: "Shared media · @" + post.username, replyID: message.id) else { return }
+        draft = ""
+        typing = false
+        sent = true
     }
 }

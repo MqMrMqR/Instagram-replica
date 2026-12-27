@@ -35,7 +35,7 @@ struct SettingsTools: View {
                         row("Profile counts", "number", .blue, "\(totals.posts) posts · \(totals.followers) followers · \(totals.following) following")
                     }
                 }
-                if !query.isEmpty && matches("Edit profile settings name photo avatar bio website pronouns badge verified links display email category gender AI creator grid reorder pins") {
+                if !query.isEmpty && matches("Edit profile settings private privacy requests name photo avatar bio website pronouns badge verified links display email category gender AI creator grid reorder pins") {
                     NavigationLink { StudioAccountEditor(profile: accounts.current, isOwn: true, profilePage: true) } label: {
                         row("Profile & display", "person.crop.circle", .indigo, "Picture, bio, links, badges, contact and grid")
                     }

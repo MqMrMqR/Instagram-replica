@@ -13,6 +13,7 @@ struct PublicProfileScreen: View {
     @State private var showingStory: PreviewStoryGroup?
     @State private var selectedNote: NoteSelection?
     private var following: Bool { studio.follows(username, owner: accounts.current.username) }
+    private var locked: Bool { !studio.canSeeProfileContent(username, as: accounts.current.username) }
     private var hasStory: Bool { studio.storyEnabled(username) }
     private var profile: PublicProfile {
         accounts.profile(for: username) ?? PublicProfile(username: username, name: PreviewContact.find(username).name, source: "Local preview")
@@ -35,6 +36,7 @@ struct PublicProfileScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ProfileIdentity(profile: profile) { index in
+                            guard !locked else { return }
                             if index == 0 {
                                 section = 0
                                 withAnimation(reduceMotion ? nil : Motion.chrome) { reader.scrollTo("public-tabs", anchor: .top) }
@@ -55,12 +57,18 @@ struct PublicProfileScreen: View {
                         }
                         MutualFollowersRow(username: username).padding(.horizontal, 16)
                         actions
-                        if studio.showsHighlights(username), !studio.highlights(username).isEmpty {
-                            SampleHighlights(username: username, inset: 12) { highlight = $0 }
-                                .padding(.top, 13).padding(.bottom, 8)
+                        if locked {
+                            ContentUnavailableView("This account is private", systemImage: "lock",
+                                description: Text("Follow this account to see their photos and videos."))
+                                .padding(.top, 32)
+                        } else {
+                            if studio.showsHighlights(username), !studio.highlights(username).isEmpty {
+                                SampleHighlights(username: username, inset: 12) { highlight = $0 }
+                                    .padding(.top, 13).padding(.bottom, 8)
+                            }
+                            ProfileTabs(section: $section, tabs: tabs).padding(.top, 9).id("public-tabs")
+                            StudioProfileGrid(username: profile.username, section: section)
                         }
-                        ProfileTabs(section: $section, tabs: tabs).padding(.top, 9).id("public-tabs")
-                        StudioProfileGrid(username: profile.username, section: section)
                     }
                 }.scrollIndicators(.hidden).localFeedRefresh()
             }
@@ -86,7 +94,7 @@ struct PublicProfileScreen: View {
     }
     private var actions: some View {
         HStack(spacing: 5) {
-            Button { studio.setFollowing(!following, username: username, owner: accounts.current.username) } label: {
+            Button { studio.toggleFollowing(username, owner: accounts.current.username) } label: {
                 HStack(spacing: 4) {
                     Text(following ? "Following" : studio.followButtonTitle(username, owner: accounts.current.username))
                     if following { InstagramIcon(symbol: "chevron.down", size: 11) }

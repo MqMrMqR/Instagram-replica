@@ -58,7 +58,7 @@ struct ActivityScreen: View {
                         }
                     }
                     if sections.flatMap(\.1).filter(matchesFilter).isEmpty {
-                        ContentUnavailableView("No activity", systemImage: "bubble", description: Text("Add activity in Settings → Activity."))
+                        ContentUnavailableView("No activity", systemImage: "bubble", description: Text("Follow requests, likes and comments will appear here."))
                     }
                 }.padding(16)
             }.scrollIndicators(.hidden).localFeedRefresh()
@@ -84,7 +84,14 @@ struct ActivityScreen: View {
              + Text(" " + item.text)
              + Text(" " + item.date.formatted(.relative(presentation: .named))).foregroundColor(Palette.muted))
                 .font(.system(size: 14)).frame(maxWidth: .infinity, alignment: .leading)
-            if let id = item.postID, let post = studio.visiblePost(id) {
+            if item.pendingRequest == true {
+                VStack(spacing: 5) {
+                    Button("Confirm") { studio.resolveRequest(item.id, accept: true) }
+                        .buttonStyle(.borderedProminent).tint(Palette.actionBlue)
+                    Button("Delete") { studio.resolveRequest(item.id, accept: false) }
+                        .buttonStyle(.bordered)
+                }.font(.subheadline.weight(.semibold))
+            } else if let id = item.postID, let post = studio.visiblePost(id) {
                 Button { router.open(.localPost(id)) } label: {
                     MediaThumbnail(content: studio.content(post.mediaIDs.first ?? "photo1")).frame(width: 40, height: 56).clipShape(RoundedRectangle(cornerRadius: 8))
                 }.buttonStyle(.plain)

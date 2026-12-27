@@ -21,6 +21,9 @@ struct ReelsScreen: View {
     @EnvironmentObject private var feed: FeedScrollState
     @EnvironmentObject private var comments: CommentPresenter
     @ObservedObject private var studio = PreviewStudio.shared
+    @StateObject private var preloader = ReelPreloader()
+    @Environment(\.scrollOwner) private var scrollOwner
+    @Environment(\.scenePhase) private var scenePhase
     @State private var reelID: Int?
     @State private var muted = true
     @State private var friends = false
@@ -37,14 +40,22 @@ struct ReelsScreen: View {
     var body: some View {
         let reels = items
         let ids = reels.map(\.id)
+        let nextMovie: URL? = {
+            guard isActive, !creating, autoplay, scenePhase == .active,
+                  let index = ids.firstIndex(of: reelID ?? ids.first ?? -1),
+                  reels.indices.contains(index + 1),
+                  let key = reels[index + 1].mediaIDs.first,
+                  case .localVideo(let url) = studio.content(key) else { return nil }
+            return url
+        }()
         ZStack(alignment: .top) {
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(reels) { value in
                         ReelPage(post: studio.demo(value), value: value,
                                  isCurrent: (reelID ?? ids.first) == value.id,
-                                 isActive: isActive && comments.post == nil && !creating,
-                                 fit: fit, autoplay: autoplay, muted: $muted,
+                                 isActive: isActive && !creating && (comments.post == nil || comments.post == value.id),
+                                 fit: fit, autoplay: autoplay, muted: $muted, topInset: headerInset,
                                  bottomInset: galleryIDs == nil ? 90 : 48)
                             .containerRelativeFrame([.horizontal, .vertical])
                             .id(value.id)
@@ -53,6 +64,8 @@ struct ReelsScreen: View {
             }
             // Use the same viewport for native paging and page sizing.
             // iOS can interrupt deceleration when another flick starts.
+            .environment(\.reelPreloader, preloader)
+            .task(id: nextMovie) { await preloader.prepare(nextMovie) }
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $reelID, anchor: .center)
             .scrollIndicators(.hidden)
@@ -73,20 +86,26 @@ struct ReelsScreen: View {
             }
             header.padding(.top, headerInset)
                 .onChange(of: reels.isEmpty) { _, empty in if empty { onClose?() } }
-                .opacity(showHeader ? 1 : 0).allowsHitTesting(showHeader).accessibilityHidden(!showHeader)
+                .opacity(showHeader ? 1 - comments.reelFraction : 0).allowsHitTesting(showHeader).accessibilityHidden(!showHeader)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showHeader)
         }.clipped().background(.black)
 
             .onChange(of: ids, initial: true) { _, newIDs in
-                if !newIDs.contains(reelID ?? -1) { reelID = newIDs.first }
+                if galleryIDs == nil, reelID == nil, !friends, let saved = feed.reels[scrollOwner], newIDs.contains(saved) {
+                    reelID = saved
+                } else if !newIDs.contains(reelID ?? -1) {
+                    reelID = newIDs.first
+                }
             }
             .onChange(of: friends) { _, _ in reelID = ids.first; showHeader = true }
             .onChange(of: reelID) { old, new in
+                if galleryIDs == nil, !friends, let new, scrollOwner == accounts.current.username {
+                    feed.reels[scrollOwner] = new
+                }
                 guard let old, let new, let a = ids.firstIndex(of: old), let b = ids.firstIndex(of: new) else { return }
                 showHeader = galleryIDs != nil || b < a
             }
             .onChange(of: isActive) { _, active in if active { showHeader = true } }
-            .onChange(of: accounts.current.username) { _, _ in friends = false; muted = true; reelID = nil }
             .selectionFeedback(trigger: friends)
     }
 
@@ -133,6 +152,7 @@ private struct ReelPage: View {
     let fit: Bool
     let autoplay: Bool
     @Binding var muted: Bool
+    let topInset: CGFloat
     let bottomInset: CGFloat
     @EnvironmentObject private var accounts: AccountStore
     @EnvironmentObject private var social: PreviewSocialStore
@@ -181,11 +201,17 @@ private struct ReelPage: View {
     var body: some View {
         GeometryReader { geometry in
             let short = geometry.size.height < 660
+            let fraction = isCurrent && comments.post == post.id ? comments.reelFraction : 0
+            let previewHeight = max(1, geometry.size.height * (1 - CommentPresenter.sheetFraction) - topInset - 12)
             ZStack(alignment: .bottomLeading) {
                 MediaView(content: media, isActive: visible, isPlaying: playing,
                           isMuted: muted, fit: fit, seekRequest: seekRequest,
                           onProgress: { timeline.progress = $0 }, onFinish: advancing ? nextClip : nil)
                     .id(clip)
+                    // Keep one player, one video gravity and a stable full-size
+                    // surface. Only its transform changes with the sheet.
+                    .scaleEffect(1 - fraction * (1 - previewHeight / max(1, geometry.size.height)), anchor: .top)
+                    .offset(y: fraction * (topInset + 5))
                     .overlay {
                         if !playing && (video || hasClips) {
                             Image(systemName: "play.fill").font(.system(size: 46)).foregroundStyle(.white.opacity(0.86))
@@ -196,25 +222,29 @@ private struct ReelPage: View {
                         studio.setEngagement(.like, active: true, postID: post.id, by: owner)
                     }
                     .accessibilityAction(named: playing ? "Pause reel" : "Resume reel") { paused = playing }
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.38), location: 0),
-                    .init(color: .clear, location: 0.16),
-                    .init(color: .clear, location: 0.51),
-                    .init(color: .black.opacity(0.48), location: 1)
-                ], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
-                Rectangle().fill(.ultraThinMaterial).frame(height: 132)
-                    .mask(LinearGradient(colors: [.clear, .black.opacity(0.84)], startPoint: .top, endPoint: .bottom))
-                    .allowsHitTesting(false)
-                details(short: short)
-                    .padding(.leading, 16).padding(.trailing, 66).padding(.bottom, bottomInset + 29)
-                if hasClips {
-                    clipStrip.padding(.horizontal, 16).padding(.bottom, bottomInset - 6)
-                } else if video {
-                    ReelScrubber(timeline: timeline, seek: seek).padding(.horizontal, 16).padding(.bottom, bottomInset)
+                ZStack(alignment: .bottomLeading) {
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.38), location: 0),
+                        .init(color: .clear, location: 0.16),
+                        .init(color: .clear, location: 0.51),
+                        .init(color: .black.opacity(0.48), location: 1)
+                    ], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+                    Rectangle().fill(.ultraThinMaterial).frame(height: 132)
+                        .mask(LinearGradient(colors: [.clear, .black.opacity(0.84)], startPoint: .top, endPoint: .bottom))
+                        .allowsHitTesting(false)
+                    details(short: short)
+                        .padding(.leading, 16).padding(.trailing, 66).padding(.bottom, bottomInset + 29)
+                    if hasClips {
+                        clipStrip.padding(.horizontal, 16).padding(.bottom, bottomInset - 6)
+                    } else if video {
+                        ReelScrubber(timeline: timeline, seek: seek).padding(.horizontal, 16).padding(.bottom, bottomInset)
+                    }
+                    controls(short: short)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.trailing, 7).padding(.bottom, bottomInset + 22)
                 }
-                controls(short: short)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 7).padding(.bottom, bottomInset + 22)
+                .opacity(1 - fraction)
+                .allowsHitTesting(comments.post == nil)
             }.coordinateSpace(name: space).clipped()
         }
         .task(id: timedImage) {
@@ -261,7 +291,7 @@ private struct ReelPage: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 if studio.showsFollowAction(post.username, owner: owner) {
-                    Button("Follow") { studio.setFollowing(true, username: post.username, owner: owner) }
+                    Button(studio.followButtonTitle(post.username, owner: owner)) { studio.toggleFollowing(post.username, owner: owner) }
                         .font(.system(size: 14, weight: .semibold)).padding(.horizontal, 8).padding(.vertical, 3)
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.6))).fixedSize()
                 }
@@ -284,7 +314,7 @@ private struct ReelPage: View {
                 studio.setEngagement(.like, active: !liked, postID: post.id, by: owner)
             }
             action("bubble", short: short, count: social.commentTotal(post.id, configured: post.commentCount), label: "Comments") {
-                comments.show(post.id)
+                comments.show(post.id, overReel: true)
             }
             action(reposted ? "repost.checked" : "arrow.2.squarepath", short: short, count: post.reposts, label: reposted ? "Remove repost" : "Repost") {
                 studio.setEngagement(.repost, active: !reposted, postID: post.id, by: owner)
