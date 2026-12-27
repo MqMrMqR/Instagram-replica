@@ -35,6 +35,23 @@ struct SimulatorTests {
         precondition(steps == [1, 2, 3] && result.failures.count == 1)
         precondition(result.items.map(\.title) == ["one.png", "two.png"])
         let images = result.items.map(\.id)
+        let library = studio.allMedia
+        func filtered(_ filter: MediaLibraryBrowser.Filter, imagesOnly: Bool = false, query: String = "") -> [String] {
+            MediaLibraryBrowser.filtered(library, hidden: [images[0]], filter: filter,
+                                         onlyImages: imagesOnly, query: query).map(\.id)
+        }
+        precondition(filtered(.recent).first == images[1])
+        precondition(filtered(.imported) == [images[1]])
+        precondition(filtered(.photos, query: "  TWO.pNg ") == [images[1]])
+        precondition(filtered(.removed) == [images[0]])
+        precondition(filtered(.videos, imagesOnly: true).isEmpty)
+        precondition(filtered(.videos).contains("clip0"))
+        let positions = FeedScrollState()
+        positions.remember(160, in: .messages, for: author.username)
+        positions.resetLayout()
+        precondition(positions.position(.messages, for: author.username) == 160)
+        precondition(positions.position(.home, for: author.username) == 0)
+        precondition(positions.position(.messages, for: viewer.username) == 0)
         var order = PostMediaOrder([images[0], "clip0", images[1], images[0]])
         precondition(Set(order.entries.map(\.id)).count == 4)
         order.move(IndexSet(integer: 1), to: 0)
@@ -142,6 +159,95 @@ struct SimulatorTests {
         let migrated = oldSave.scoped(to: author.username).scoped(to: viewer.username)
         let row = migrated.comments["1"]![0]
         precondition(row.likes == 3 && row.isLiked(by: author.username) && !row.isLiked(by: viewer.username))
-        print("Simulator account, audience, comment and restore checks passed.")
+        // Optional real export produced with the previous app, never committed with user data.
+        let a = author.username, b = viewer.username
+        if let path = ProcessInfo.processInfo.environment["REPLICA_LEGACY_SAVE"] {
+            try await studio.restoreSave(URL(fileURLWithPath: path), accounts: accounts, social: social)
+            precondition(accounts.current.username == a && accounts.profiles.contains { $0.username == b })
+            precondition(!studio.showsProfileNote(a) && studio.preferences(a).requiresApproval != true)
+            precondition(studio.state.media.count == 2 && social.commentTotal(1) == 7)
+            let restored = studio.state.posts.first { $0.username == a && $0.mediaIDs.count == 4 }!
+            precondition(restored.mediaIDs == ["clip0", studio.state.media[1].id, studio.state.media[0].id, studio.state.media[0].id])
+            precondition(social.messages(for: b).last?.text == "From 1.0.5")
+            accounts.select(viewer)
+            precondition(!social.messages(for: a).contains { $0.text == "From 1.0.5" })
+            print("Previous release export restored.")
+        }
+        accounts.select(author)
+        precondition(social.send("Ping", to: b))
+        let sent = social.messages(for: b).last!
+        precondition(sent.linked == true && sent.outgoing && sent.readAt == nil)
+        social.updateMessage(sent.id, in: b, text: "Edited")
+        accounts.select(viewer)
+        let received = social.messages(for: a).last!
+        precondition(received.id == sent.id && !received.outgoing && received.text == "Edited")
+        precondition(social.isUnread(a))
+        social.updateMessage(sent.id, in: a, text: "This must not change the sender’s message")
+        precondition(social.messages(for: a).last?.text == "Edited")
+        social.markRead([a])
+        precondition(!social.isUnread(a))
+        social.react("👍", to: sent.id, in: a)
+        precondition(social.send("Reply", to: a, replyTo: received.text, replyID: sent.id))
+        accounts.select(author)
+        let thread = social.messages(for: b)
+        let original = thread.first { $0.id == sent.id }!
+        precondition(original.readAt != nil && original.reaction == "👍")
+        precondition(thread.last?.replyID == sent.id && thread.last?.outgoing == false)
+        social.customizeChat(b) { $0.manualOnly = true }
+        precondition(social.send("Local only", to: b))
+        social.customizeChat(b) { $0.manualOnly = false }
+        social.setIncoming(true, username: b)
+        precondition(social.send("Simulated", to: b))
+        social.setIncoming(false, username: b)
+        var privacy = studio.preferences(a)
+        privacy.requiresApproval = true
+        precondition(studio.setPreferences(privacy, for: a))
+        accounts.select(viewer)
+        precondition(social.messages(for: a).last?.text == "Reply")
+        studio.setFollowing(false, username: a, owner: b)
+        precondition(studio.profilePosts(a, section: 0).isEmpty && studio.visiblePost(1) == nil)
+        for accept in [false, true] {
+            studio.toggleFollowing(a, owner: b)
+            precondition(studio.requested(a, by: b) && !studio.follows(a, owner: b))
+            let request = studio.activities(for: a).first { $0.pendingRequest == true && $0.username == b }!
+            studio.resolveRequest(request.id, accept: true) // Wrong account
+            precondition(!studio.follows(a, owner: b))
+            accounts.select(author)
+            studio.resolveRequest(request.id, accept: accept)
+            accounts.select(viewer)
+            precondition(!studio.requested(a, by: b) && studio.follows(a, owner: b) == accept)
+        }
+        let publicPost = studio.profilePosts(a, section: 0).first!
+        studio.setEngagement(.like, active: true, postID: publicPost.id, by: b)
+        social.addComment("Nice", post: publicPost.id, username: b)
+        let notifications = studio.activities(for: a).filter { $0.automatic == true && $0.username == b }
+        precondition(Set(notifications.map(\.type)).isSuperset(of: ["like", "follow", "comment"]))
+        studio.setEngagement(.like, active: false, postID: publicPost.id, by: b)
+        precondition(!studio.activities(for: a).contains {
+            $0.automatic == true && $0.type == "like" && $0.username == b && $0.postID == publicPost.id
+        })
+        accounts.select(author)
+        let manual = social.messages(for: b).last!
+        precondition(manual.linked != true)
+        precondition(social.send("Reply to a local message", to: b, replyTo: manual.text, replyID: manual.id))
+        let reply = social.messages(for: b).last!
+        social.react("👍", to: reply.id, in: b)
+        accounts.select(viewer)
+        let otherReply = social.messages(for: a).last!
+        precondition(otherReply.id == reply.id && otherReply.replyTo == nil && otherReply.replyID == nil)
+        social.deleteMessage(otherReply.id, in: a)
+        let synced = try await studio.exportSave(accounts: accounts, social: social, destination: root.appendingPathComponent("synced.json"))
+        accounts.select(author)
+        try await studio.restoreSave(synced, accounts: accounts, social: social)
+        precondition(accounts.current.username == b && social.messages(for: a).last?.text == "Reply")
+        precondition(studio.preferences(a).requiresApproval == true && studio.follows(a, owner: b))
+        try Data(Data(contentsOf: synced).prefix(200)).write(to: synced)
+        do {
+            try await studio.restoreSave(synced, accounts: accounts, social: social)
+            preconditionFailure("Truncated save was accepted")
+        } catch {
+            precondition(accounts.current.username == b && social.messages(for: a).last?.text == "Reply")
+        }
+        print("Simulator account, audience, messaging, activity and restore checks passed.")
     }
 }
