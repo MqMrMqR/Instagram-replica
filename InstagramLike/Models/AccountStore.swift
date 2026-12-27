@@ -49,6 +49,7 @@ final class AccountStore: ObservableObject {
                 persist()
             }
         } catch { self.studio.markArchiveUnreadable("accounts.json", error: error) }
+        self.studio.accounts = self
         self.studio.migrateRelationships(owner: selectedUsername)
         self.studio.migrateActivity(owner: selectedUsername, profiles: profiles)
         self.studio.observeViewer($selectedUsername)

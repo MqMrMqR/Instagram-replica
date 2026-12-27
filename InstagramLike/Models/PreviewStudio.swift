@@ -57,6 +57,8 @@ struct ProfileDisplayOptions: Codable, Equatable {
 
 struct AccountPreferences: Codable, Equatable {
     var display: ProfileDisplayOptions?
+    // Legacy privateProfiles only controls the personal/creator layout.
+    var requiresApproval: Bool?
     var recentSearches: [String]?
     var followsMe = false
     var isFollowing = false
@@ -150,8 +152,11 @@ struct StudioActivity: Codable, Identifiable, Equatable {
     var detail = ""
     var recipient: String?
     var seen: Bool?
+    var automatic: Bool?
+    var pendingRequest: Bool?
     static let types = ["like", "follow", "sharedPost", "comment"]
     var text: String {
+        if pendingRequest == true { return "requested to follow you." }
         switch type {
         case "follow": return "started following you."
         case "sharedPost": return "shared a post."
@@ -264,6 +269,10 @@ enum StudioError: LocalizedError {
     var recoveryURL: URL { root.appendingPathComponent("before-last-import.json") }
     var hasRecovery: Bool { FileManager.default.fileExists(atPath: recoveryURL.path) }
     private var replacingSave = false
+    weak var accounts: AccountStore?
+    func isLocalAccount(_ username: String) -> Bool {
+        state.enabled && accounts?.profiles.contains(where: { $0.username == username }) == true
+    }
     private var storageRevision = UUID()
     private var unreadableArchives: Set<String> = []
 
@@ -441,6 +450,7 @@ enum StudioError: LocalizedError {
         }
     }
     func connectionHandles(username: String, selection: Int, viewer: String) -> [String] {
+        guard canSeeProfileContent(username, as: viewer) else { return [] }
         let target = preferences(username)
         if selection == 0 { return target.followers }
         if selection == 1 { return target.following }
@@ -448,6 +458,7 @@ enum StudioError: LocalizedError {
         return []
     }
     func storyEnabled(_ username: String) -> Bool {
+        guard canSeeProfileContent(username, as: viewer) else { return false }
         let prefs = preferences(username)
         if prefs.storyCustomized == true && !prefs.hasStory { return false }
         if !mediaIDs(for: username, location: "story").isEmpty { return true }
@@ -502,6 +513,13 @@ enum StudioError: LocalizedError {
         value.followers = value.followers.filter { $0 != username && seen.insert($0).inserted }
         seen = []; value.following = value.following.filter { $0 != username && seen.insert($0).inserted }
         state.preferences[username] = value
+        if previous.requiresApproval == true || value.requiresApproval == true {
+            let approved = Set(value.followers)
+            state.activity?.removeAll {
+                $0.pendingRequest == true && $0.recipient == username &&
+                    (value.requiresApproval != true || approved.contains($0.username))
+            }
+        }
         // Keep both ends of every edited edge consistent, without touching any
         // unrelated account's list or copying the currently selected account.
         for name in Set(previous.followers + value.followers) {
@@ -545,17 +563,77 @@ enum StudioError: LocalizedError {
         username != owner && !follows(username, owner: owner)
     }
     func followButtonTitle(_ username: String, owner: String) -> String {
-        follows(username, owner: owner) ? "Following" : follows(owner, owner: username) ? "Follow Back" : "Follow"
+        if requested(username, by: owner) { return "Requested" }
+        return follows(username, owner: owner) ? "Following" : follows(owner, owner: username) ? "Follow Back" : "Follow"
     }
     func isCloseFriend(_ username: String, owner: String) -> Bool { preferences(username).friendships?[owner]?.isCloseFriend ?? false }
+    func canSeeProfileContent(_ username: String, as owner: String) -> Bool {
+        !state.enabled || username == owner || preferences(username).requiresApproval != true ||
+            follows(username, owner: owner)
+    }
+
+    func requested(_ username: String, by owner: String) -> Bool {
+        state.activity?.contains {
+            $0.pendingRequest == true && $0.username == owner && $0.recipient == username
+        } == true
+    }
+
+    func toggleFollowing(_ username: String, owner: String) {
+        setFollowing(!follows(username, owner: owner) && !requested(username, by: owner), username: username, owner: owner)
+    }
+
     func setFollowing(_ following: Bool, username: String, owner: String) {
-        guard username != owner else { return }
-        let previousState = state
+        guard username != owner, AccountStore.isPublicHandle(username),
+              AccountStore.isPublicHandle(owner) else { return }
+        if following && (follows(username, owner: owner) || requested(username, by: owner)) { return }
+        var updated = state
+        updated.activity?.removeAll {
+            $0.automatic == true && $0.type == "follow" && $0.username == owner && $0.recipient == username
+        }
+        let needsApproval = following && preferences(username).requiresApproval == true
+        if !needsApproval { applyFollow(following, from: owner, to: username, in: &updated) }
+        if following && isLocalAccount(username) {
+            record(StudioActivity(username: owner, type: "follow", recipient: username, seen: false,
+                                  automatic: true, pendingRequest: needsApproval), in: &updated)
+        }
+        if saveArchive(updated, name: "studio.json") { state = updated }
+    }
+
+    private func applyFollow(_ active: Bool, from owner: String, to username: String, in updated: inout StudioState) {
         var target = preferences(username)
-        target.followers.removeAll { $0 == owner }; if following { target.followers.append(owner) }
-        var mine = preferences(owner); mine.following.removeAll { $0 == username }; if following { mine.following.append(username) }
-        state.preferences[username] = target; state.preferences[owner] = mine
-        if !persist() { state = previousState }
+        var mine = preferences(owner)
+        target.followers.removeAll { $0 == owner }
+        mine.following.removeAll { $0 == username }
+        if active {
+            target.followers.append(owner)
+            mine.following.append(username)
+        }
+        updated.preferences[username] = target
+        updated.preferences[owner] = mine
+    }
+
+    func resolveRequest(_ id: UUID, accept: Bool) {
+        guard let item = state.activity?.first(where: { $0.id == id && $0.pendingRequest == true }),
+              item.recipient == viewer, item.username != viewer else { return }
+        var updated = state
+        updated.activity?.removeAll { $0.id == id }
+        if accept {
+            applyFollow(true, from: item.username, to: viewer, in: &updated)
+            record(StudioActivity(username: item.username, type: "follow", recipient: viewer,
+                                  seen: true, automatic: true), in: &updated)
+        }
+        if saveArchive(updated, name: "studio.json") { state = updated }
+    }
+
+    private func record(_ item: StudioActivity, in updated: inout StudioState) {
+        var items = updated.activity ?? []
+        items.insert(item, at: 0)
+        updated.activity = items
+    }
+
+    func notify(_ recipient: String, from user: String, type: String, postID: Int, detail: String) {
+        guard isLocalAccount(recipient), recipient != user, AccountStore.isPublicHandle(user) else { return }
+        saveActivity(StudioActivity(username: user, type: type, postID: postID, detail: detail, automatic: true), for: recipient)
     }
     @discardableResult func save(_ post: StudioPost) -> Bool {
         let previousState = state
@@ -590,6 +668,7 @@ enum StudioError: LocalizedError {
     private func commitRemoval(_ ids: Set<Int>, previous: StudioState) {
         for post in state.posts where ids.contains(post.id) { removeFromGrid(post) }
         state.posts.removeAll { ids.contains($0.id) }
+        state.activity?.removeAll { $0.automatic == true && $0.postID.map(ids.contains) == true }
         pruneBookmarks()
         guard persist() else { state = previous; return }
         if !ids.isEmpty { removedPostIDs.send(ids) }
@@ -611,7 +690,8 @@ enum StudioError: LocalizedError {
         username == author || isCloseFriend(username, owner: author)
     }
     private func canView(_ post: StudioPost, as username: String) -> Bool {
-        post.closeFriendsOnly != true || canViewCloseFriends(of: post.username, as: username)
+        canSeeProfileContent(post.username, as: username) &&
+            (post.closeFriendsOnly != true || canViewCloseFriends(of: post.username, as: username))
     }
     var visiblePosts: [StudioPost] {
         publishedPosts.filter { canView($0, as: viewer) }
@@ -662,6 +742,7 @@ enum StudioError: LocalizedError {
     }
 
     func profilePosts(_ username: String, section: Int) -> [StudioPost] {
+        guard canSeeProfileContent(username, as: viewer) else { return [] }
         switch section {
         case 1:
             let reels = visiblePosts.filter { $0.username == username && $0.type == "reel" &&
@@ -724,7 +805,7 @@ enum StudioError: LocalizedError {
         value[keyPath: namesPath] = names.isEmpty ? nil : names
         value[keyPath: countPath] = max(names.count, active ? min(current, Int.max - 1) + 1 : current - 1)
         if kind == .repost && !active { value.repostThoughts?[owner] = nil }
-        _ = commitInteraction(value)
+        _ = commitInteraction(value, likeBy: kind == .like ? owner : nil)
     }
     func saveThought(_ text: String, postID: Int, by owner: String) -> Bool {
         guard var post = post(postID), post.repostedBy?.contains(owner) == true else { return false }
@@ -734,11 +815,20 @@ enum StudioError: LocalizedError {
         post.repostThoughts = thoughts.isEmpty ? nil : thoughts
         return commitInteraction(post)
     }
-    private func commitInteraction(_ value: StudioPost) -> Bool {
+    private func commitInteraction(_ value: StudioPost, likeBy: String? = nil) -> Bool {
         guard state.enabled else { sampleReactions[value.id] = value; return true }
         guard let index = state.posts.firstIndex(where: { $0.id == value.id }) else { return false }
         var updated = state
         updated.posts[index] = value
+        if let user = likeBy, user != value.username, isLocalAccount(value.username) {
+            updated.activity?.removeAll {
+                $0.automatic == true && $0.type == "like" && $0.postID == value.id && $0.username == user
+            }
+            if value.likedBy?.contains(user) == true {
+                record(StudioActivity(username: user, type: "like", postID: value.id,
+                                      recipient: value.username, seen: false, automatic: true), in: &updated)
+            }
+        }
         guard saveArchive(updated, name: "studio.json") else { return false }
         state = updated
         return true
@@ -756,6 +846,7 @@ enum StudioError: LocalizedError {
     // Keep the demo strip available to the editor without placing it on
     // a real profile. Authored highlights stay visible unless explicitly hidden.
     func showsHighlights(_ username: String) -> Bool {
+        guard canSeeProfileContent(username, as: viewer) else { return false }
         let prefs = preferences(username)
         if let visible = prefs.display?.showHighlights { return visible }
         return !usesSampleHighlights(username, prefs: prefs)
@@ -768,6 +859,7 @@ enum StudioError: LocalizedError {
     }
 
     func highlights(_ username: String) -> [StudioHighlight] {
+        guard canSeeProfileContent(username, as: viewer) else { return [] }
         let prefs = preferences(username)
         if !usesSampleHighlights(username, prefs: prefs) {
             let fromPosts = posts(at: "highlight", username: username).map { StudioHighlight(title: $0.highlightTitle, mediaIDs: $0.mediaIDs) }
@@ -911,7 +1003,7 @@ enum StudioError: LocalizedError {
         }
         updated.showSamples = true
         updated.samplesMigrated = true
-        updated.activity = []
+        updated.activity = state.activity?.filter { $0.pendingRequest == true }
         guard saveArchive(updated, name: "studio.json") else { return false }
         state = updated
         sampleReactions = [:]

@@ -26,6 +26,19 @@ struct PreviewContact: Identifiable, Hashable {
     }
 }
 final class FeedScrollState: ObservableObject {
+    // Session-only positions belong to the profile, never to a backup file.
+    var reels: [String: Int] = [:]
+    private var offsets: [String: [AppTab: CGFloat]] = [:]
+
+    func position(_ tab: AppTab, for user: String) -> CGFloat {
+        offsets[user]?[tab] ?? 0
+    }
+
+    func remember(_ offset: CGFloat, in tab: AppTab, for user: String) {
+        guard !user.isEmpty, tab != .reels, offset.isFinite else { return }
+        offsets[user, default: [:]][tab] = max(0, offset)
+    }
+
     @Published private var compactTabs: Set<AppTab> = []
     @Published var searchPresented = false
     @Published var creating = false
@@ -56,6 +69,10 @@ struct PreviewMessage: Identifiable, Codable {
     var date = Date()
     var replyTo: String?
     var replyID: UUID?
+    // Only new messages explicitly linked on delivery may cross inboxes.
+    var linked: Bool?
+    var canEdit: Bool { outgoing || linked != true }
+    var readAt: Date?
     var reaction: String?
     var attachment: String?
     var sharedContent: SharedChatContent?
@@ -89,6 +106,7 @@ struct ConversationState: Codable, Equatable {
     var deleted = false
     var folder: InboxFolder?
     var nightSky: Bool?
+    var manualOnly: Bool?
     var muted: Bool?
     var nickname: String?
 }
@@ -196,6 +214,7 @@ enum ChatScrollMetrics {
     func hasLocalNote(for username: String) -> Bool { notes[username] != nil }
 
     func note(for username: String) -> InboxNote {
+        guard studio.canSeeProfileContent(username, as: owner) else { return InboxNote(text: "") }
         let local = InboxNote(text: notes[username] ?? "", details: noteDetails[username])
         // Only look up the other profile's own note. Do not merge inboxes or
         // write the displayed copy back when switching accounts or exporting.
@@ -242,16 +261,7 @@ enum ChatScrollMetrics {
               !selection.note.isEmpty, note(for: username) == selection.note else { return false }
         var messages = messages(for: username)
         messages.append(PreviewMessage(text: value, outgoing: true, replyTo: selection.note.summary))
-        var state = chatSettings(username)
-        state.deleted = false
-        state.unread = false
-        var updated = archive()
-        updated.inboxes?[owner]?.conversations[username] = messages
-        updated.inboxes?[owner]?.inbox[username] = state
-        guard studio.saveArchive(updated, name: "social.json") else { return false }
-        conversations[username] = messages
-        inbox[username] = state
-        return true
+        return storeNewMessages(messages, username: username)
     }
     func messages(for username: String) -> [PreviewMessage] {
         if let stored = conversations[username] { return stored }
@@ -286,9 +296,8 @@ enum ChatScrollMetrics {
         if conversations[username] == nil { conversations[username] = messages(for: username) }
         var settings = inbox[username] ?? ConversationState()
         settings.deleted = false
-        settings.unread = false
         inbox[username] = settings
-        persist()
+        markRead([username])
     }
     func chatSettings(_ username: String) -> ConversationState { inbox[username] ?? ConversationState() }
     func customizeChat(_ username: String, _ change: (inout ConversationState) -> Void) {
@@ -297,13 +306,13 @@ enum ChatScrollMetrics {
         inbox[username] = settings
         persist()
     }
-    func send(_ text: String, to username: String, replyTo: String? = nil, replyID: UUID? = nil) {
+    @discardableResult func send(_ text: String, to username: String, replyTo: String? = nil, replyID: UUID? = nil) -> Bool {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
+        guard !value.isEmpty else { return false }
         var list = messages(for: username)
         let original = replyID.flatMap { id in list.first { $0.id == id } }
         list.append(PreviewMessage(text: value, outgoing: !isIncoming(username), replyTo: replyTo, replyID: original?.id))
-        storeNewMessages(list, username: username)
+        return storeNewMessages(list, username: username)
     }
     func sendAttachment(_ type: String, to username: String) {
         guard ["photo", "reel"].contains(type) else { return }
@@ -317,11 +326,12 @@ enum ChatScrollMetrics {
         var list = messages(for: username)
         let kind = asReel ? "reel" : media.kind == "video" ? "video" : "image"
         list.append(PreviewMessage(text: kind == "image" ? "Photo" : "Video", outgoing: !isIncoming(username), attachment: kind,
-            sharedContent: SharedChatContent(authorUsername: username, mediaIndex: 0, caption: "", mediaID: media.id)))
+            sharedContent: SharedChatContent(authorUsername: isIncoming(username) ? username : owner, mediaIndex: 0, caption: "", mediaID: media.id)))
         storeNewMessages(list, username: username)
     }
     func sharePost(_ post: DemoPost, to username: String) {
         let custom = studio.post(post.id)
+        if let author = custom?.username, !studio.canSeeProfileContent(author, as: username) { return }
         if post.closeFriendsOnly || custom?.closeFriendsOnly == true {
             let author = custom?.username ?? post.username
             guard studio.canViewCloseFriends(of: author, as: owner),
@@ -333,13 +343,71 @@ enum ChatScrollMetrics {
                 mediaID: studio.mediaID(for: post.media) ?? custom?.mediaIDs.first, postID: custom?.id)))
         storeNewMessages(list, username: username)
     }
-    private func storeNewMessages(_ list: [PreviewMessage], username: String) {
-        conversations[username] = list
+    func canLink(_ peer: String) -> Bool {
+        peer != owner && studio.isLocalAccount(owner) && studio.isLocalAccount(peer)
+    }
+
+    func syncEnabled(_ peer: String) -> Bool {
+        canLink(peer) && chatSettings(peer).manualOnly != true &&
+            savedInboxes[peer]?.inbox[owner]?.manualOnly != true
+    }
+
+    // Commit both views in the same atomic social archive. Never copy a backlog,
+    // viewer-specific settings or manually simulated incoming messages.
+    @discardableResult private func storeNewMessages(_ list: [PreviewMessage], username: String) -> Bool {
+        guard var message = list.last else { return false }
+        var mine = list
+        var other = savedInboxes[username] ?? SavedInbox()
         var settings = chatSettings(username)
         settings.deleted = false
-        settings.unread = list.last.map { !$0.outgoing } ?? false
-        inbox[username] = settings
-        persist()
+        settings.unread = !message.outgoing
+        if message.outgoing && syncEnabled(username) {
+            message.linked = true
+            mine[mine.count - 1] = message
+            message.outgoing = false
+            // A reply to local history must not expose the quoted message in a
+            // different inbox that never received the original.
+            if let reply = message.replyID,
+               other.conversations[owner]?.contains(where: { $0.id == reply && $0.linked == true }) != true {
+                message.replyID = nil
+                message.replyTo = nil
+            }
+            other.conversations[owner, default: []].append(message)
+            other.inbox[owner, default: ConversationState()].deleted = false
+            other.inbox[owner]?.unread = true
+        }
+        return commitThread(mine, peer: username, settings: settings, other: message.linked == true ? other : nil)
+    }
+
+    @discardableResult private func commitThread(_ messages: [PreviewMessage], peer: String,
+                                                  settings: ConversationState, other: SavedInbox?) -> Bool {
+        var snapshot = archive()
+        snapshot.inboxes?[owner]?.conversations[peer] = messages
+        snapshot.inboxes?[owner]?.inbox[peer] = settings
+        if let other { snapshot.inboxes?[peer] = other }
+        guard studio.saveArchive(snapshot, name: "social.json") else { return false }
+        if let other { savedInboxes[peer] = other }
+        conversations[peer] = messages
+        inbox[peer] = settings
+        return true
+    }
+
+    private func updateThread(_ list: [PreviewMessage], index: Int, peer: String) {
+        let item = list[index]
+        var other: SavedInbox?
+        if item.linked == true, canLink(peer), var target = savedInboxes[peer],
+           let i = target.conversations[owner]?.firstIndex(where: { $0.id == item.id && $0.linked == true }) {
+            // Preserve each side's direction, quote visibility and receipt.
+            target.conversations[owner]?[i].reaction = item.reaction
+            if item.outgoing {
+                target.conversations[owner]?[i].text = item.text
+                target.conversations[owner]?[i].editedAt = item.editedAt
+                target.conversations[owner]?[i].attachment = item.attachment
+                target.conversations[owner]?[i].sharedContent = item.sharedContent
+            }
+            other = target
+        }
+        commitThread(list, peer: peer, settings: chatSettings(peer), other: other)
     }
     // Switching accounts to read badge counts would also change the active draft.
     func unreadChatCount(for username: String) -> Int {
@@ -378,10 +446,31 @@ enum ChatScrollMetrics {
         persist()
     }
     func markRead(_ usernames: [String]) {
-        for username in usernames where isUnread(username) {
-            inbox[username, default: ConversationState()].unread = false
+        var snapshot = archive()
+        let now = Date()
+        var mine = currentInbox
+        for username in usernames where mine.inbox[username]?.deleted != true {
+            mine.inbox[username, default: ConversationState()].unread = false
+            guard canLink(username), var list = mine.conversations[username],
+                  var peer = snapshot.inboxes?[username], var theirs = peer.conversations[owner] else { continue }
+            var read = Set<UUID>()
+            for i in list.indices where !list[i].outgoing && list[i].linked == true && list[i].readAt == nil {
+                list[i].readAt = now
+                read.insert(list[i].id)
+            }
+            guard !read.isEmpty else { continue }
+            for i in theirs.indices where theirs[i].outgoing && theirs[i].linked == true && read.contains(theirs[i].id) {
+                theirs[i].readAt = now
+            }
+            mine.conversations[username] = list
+            peer.conversations[owner] = theirs
+            snapshot.inboxes?[username] = peer
         }
-        persist()
+        snapshot.inboxes?[owner] = mine
+        guard studio.saveArchive(snapshot, name: "social.json") else { return }
+        savedInboxes = snapshot.inboxes ?? [:]
+        conversations = mine.conversations
+        inbox = mine.inbox
     }
     func isUnread(_ username: String) -> Bool {
         guard inbox[username]?.deleted != true else { return false }
@@ -389,6 +478,7 @@ enum ChatScrollMetrics {
     }
     func markUnread(_ unread: Bool, username: String) {
         guard inbox[username]?.deleted != true else { return }
+        if !unread { markRead([username]); return }
         var value = inbox[username] ?? ConversationState(); value.unread = unread; inbox[username] = value; persist()
     }
     func deleteConversation(_ username: String) {
@@ -466,7 +556,7 @@ enum ChatScrollMetrics {
         var list = messages(for: username)
         guard let index = list.firstIndex(where: { $0.id == messageID }) else { return }
         list[index].reaction = list[index].reaction == emoji ? nil : emoji
-        conversations[username] = list; persist()
+        updateThread(list, index: index, peer: username)
     }
     func commentTotal(_ post: Int, configured: Int? = nil) -> Int {
         if let value = studio.post(post) {
@@ -496,7 +586,13 @@ enum ChatScrollMetrics {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         var list = commentList(for: post); list.append(PreviewComment(username: username, text: value, age: "now"))
-        comments[String(post)] = list; persist()
+        var snapshot = archive()
+        snapshot.comments[String(post)] = list
+        guard studio.saveArchive(snapshot, name: "social.json") else { return }
+        comments[String(post)] = list
+        if let author = studio.visiblePost(post)?.username {
+            studio.notify(author, from: username, type: "comment", postID: post, detail: value)
+        }
     }
     func likeComment(_ id: UUID, post: Int) {
         var list = commentList(for: post)
@@ -518,6 +614,7 @@ enum ChatScrollMetrics {
     func updateMessage(_ id: UUID, in username: String, text: String, media: StudioMedia? = nil) {
         var list = messages(for: username)
         guard let index = list.firstIndex(where: { $0.id == id }), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || media != nil || list[index].attachment != nil else { return }
+        guard list[index].canEdit else { return }
         list[index].text = text; list[index].editedAt = Date()
         if list[index].sharedContent != nil { list[index].sharedContent?.caption = text }
         if let media {
@@ -525,7 +622,7 @@ enum ChatScrollMetrics {
             if list[index].sharedContent == nil { list[index].sharedContent = SharedChatContent(authorUsername: username, mediaIndex: 0, caption: "", mediaID: media.id) }
             if ["image", "video"].contains(list[index].attachment ?? "") { list[index].attachment = media.kind == "video" ? "video" : "image" }
         }
-        conversations[username] = list; persist()
+        updateThread(list, index: index, peer: username)
     }
     func deleteMessage(_ id: UUID, in username: String) {
         var list = messages(for: username); list.removeAll { $0.id == id }; conversations[username] = list; persist()
