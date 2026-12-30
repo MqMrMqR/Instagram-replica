@@ -3,30 +3,18 @@ import SwiftUI
 struct PostOptionsSheet: View {
     let authorUsername: String
     var postID: Int?
+    let editPost: (StudioPost) -> Void
     var openComments: (() -> Void)?
     @EnvironmentObject private var accounts: AccountStore
     @EnvironmentObject private var social: PreviewSocialStore
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var studio = PreviewStudio.shared
-    @State private var editing: StudioPost?
     @State private var selectedNote: NoteSelection?
     @State private var viewingAuthor = false
     private var owner: String { accounts.current.username }
     private var post: StudioPost? { postID.flatMap { studio.post($0) } }
 
     var body: some View {
-        // Keep one presentation for the entire edit. A second sheet can be
-        // dismissed together with the options panel during a feed layout change.
-        if let editing {
-            NavigationStack {
-                StudioPostEditor(post: editing, username: editing.username, onClose: { dismiss() })
-            }.preferredColorScheme(.dark)
-        } else {
-            options
-        }
-    }
-
-    private var options: some View {
         EdgePanel(height: post == nil ? 222 : openComments == nil ? 346 : 396) {
             ScrollView {
                 VStack(spacing: 10) {
@@ -61,7 +49,7 @@ struct PostOptionsSheet: View {
                                 Divider()
                             }
                             if studio.state.enabled {
-                                row(post.type == "reel" ? "Edit reel" : "Edit post", "pencil") { editing = post }
+                                row(post.type == "reel" ? "Edit reel" : "Edit post", "pencil") { editPost(post); dismiss() }
                                 Divider()
                             }
                         }

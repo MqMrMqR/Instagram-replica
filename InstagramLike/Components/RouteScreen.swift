@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RouteScreen: View {
     let route: PreviewRoute
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var accounts: AccountStore
     @ViewBuilder var body: some View {
         switch route {
@@ -11,6 +12,14 @@ struct RouteScreen: View {
         case .activity: ActivityScreen().nativeSwipeBack()
         case .editProfile: StudioAccountEditor(profile: accounts.current, isOwn: true, profilePage: true)
         case .connections(let tab): ConnectionsScreen(selection: tab).nativeSwipeBack()
+        case .editPost(let id):
+            if let post = PreviewStudio.shared.post(id) {
+                StudioPostEditor(post: post, username: post.username, onClose: { dismiss() })
+                    .navigationBarBackButtonHidden()
+                    .toolbar(.visible, for: .navigationBar)
+            } else {
+                ContentUnavailableView("Post unavailable", systemImage: "photo")
+            }
         case .localPost(let id): LocalPostScreen(id: id).nativeSwipeBack()
         case .accountConnections(let username, let tab): ConnectionsScreen(selection: tab, username: username).nativeSwipeBack()
         }

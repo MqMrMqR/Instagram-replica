@@ -14,6 +14,7 @@ struct PostCard: View {
     @State private var page = 0
     @State private var showOptions = false
     @State private var openCommentsWhenClosed = false
+    @State private var editWhenClosed: Int?
     @State private var showThought = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var owner: String { accounts.current.username }
@@ -84,12 +85,18 @@ struct PostCard: View {
             }.font(.system(size: 14)).padding(.horizontal, 12).padding(.bottom, 18)
         }.playbackVisibility($visible)
         .fullScreenCover(isPresented: $showOptions, onDismiss: {
-            if openCommentsWhenClosed {
+            // The options panel belongs to a lazy row. Present the editor from
+            // the stable navigation stack after the panel has closed.
+            if let id = editWhenClosed {
+                editWhenClosed = nil
+                router.open(.editPost(id))
+            } else if openCommentsWhenClosed {
                 openCommentsWhenClosed = false
                 comments.show(post.id)
             }
         }) {
-            PostOptionsSheet(authorUsername: post.username, postID: post.id) { openCommentsWhenClosed = true }
+            PostOptionsSheet(authorUsername: post.username, postID: post.id,
+                             editPost: { editWhenClosed = $0.id }, openComments: { openCommentsWhenClosed = true })
         }
         .fullScreenCover(isPresented: $showShare) { PreviewShareSheet(post: post) }
         .sheet(isPresented: $showThought) { RepostThoughtSheet(postID: post.id, owner: owner) }
