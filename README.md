@@ -90,7 +90,9 @@ Create a second profile under **Saved accounts**. New outgoing messages between 
 
 Enable **Private account** in **Edit profile** to require approval for new followers. Switch to another profile and tap **Follow**. Switch back and open **Activity** to confirm or delete the request. Likes, comments and new follows also appear there. These controls simulate profile visibility on the same device. Anyone with access to the app can switch profiles.
 
-Tabs remember their scroll positions for each profile during the current session. Opening Reel comments keeps the current clip visible above the panel. Pull the handle down to return to full screen. In a chat, swipe right from the left edge or make a longer right swipe across the thread to go back. A short swipe toward the center on a message starts a reply.
+Tabs remember their scroll positions for each profile during the current session. Opening Reel comments keeps the current clip visible above the panel. Pull the handle down to return to full screen. In a chat, swipe a message toward the center to reply. To go back, swipe right from the left edge or make a longer right swipe across empty space.
+
+Press and hold a message to react, reply, copy or edit either side of a local conversation. **More → Edit time** changes its position in the thread. **Delete for you** removes only your copy. **Delete for everyone** also removes the linked copy in the other local profile, regardless of who sent the message. These actions only affect the demo on this device.
 
 ### Create a photo and video carousel
 
