@@ -20,7 +20,11 @@ struct ChatScreen: View {
     @GestureState private var backTravel: CGFloat = 0
     @State private var positionedAtLatest = false
     @State private var editing: PreviewMessage?
-    @State private var deleting: UUID?
+    @State private var deleting: MessageRemoval?
+    @State private var retiming: PreviewMessage?
+    @State private var selection: MessageSelection?
+    @State private var messageFrames = MessageFrames()
+    @State private var actionFailed = false
     @State private var selectedNote: NoteSelection?
     @FocusState private var typing: Bool
     private var contact: PreviewContact { PreviewContact.find(username) }
@@ -113,18 +117,48 @@ struct ChatScreen: View {
             header
         }
         .contentShape(Rectangle())
+        .onPreferenceChange(MessageFrameKey.self) { messageFrames.rects = $0 }
         .simultaneousGesture(conversationSwipe)
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .background { ConversationBackdrop(night: night).ignoresSafeArea() }
             .offset(x: reduceMotion ? 0 : min(96, backTravel * 0.42))
             .animation(reduceMotion || backTravel > 0 ? nil : .easeOut(duration: 0.16), value: backTravel)
-            .accessibilityAction(.escape) { dismiss() }
+            .allowsHitTesting(selection == nil)
+            .accessibilityHidden(selection != nil)
+            .overlay {
+                if let selection {
+                    ChatMessageActions(selection: selection, bubble: selection.message.outgoing ? theme.sent : theme.bubble) {
+                        perform($0, on: selection.message)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .accessibilityAction(.escape) {
+                if selection != nil { selection = nil } else { dismiss() }
+            }
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(item: $editing) { item in EditChatMessageSheet(username: username, message: item) }
+            .sheet(item: $editing) { item in
+                EditChatMessageSheet(username: username, message: item) { newText in
+                    if replyID == item.id { replyTo = newText }
+                }
+            }
+            .sheet(item: $retiming) { item in
+                MessageTimeEditor(username: username, message: item) { focusMessage = item.id }
+            }
             .sheet(item: $selectedNote) { InboxNoteEditor(selection: $0) }
-            .confirmationDialog("Delete Message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { if let id = deleting { social.deleteMessage(id, in: username) }; deleting = nil }
-            } message: { Text("This message will be removed from this local conversation.") }
+            .confirmationDialog((deleting?.title ?? "Delete message") + "?",
+                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                titleVisibility: .visible, presenting: deleting) { removal in
+                Button(removal.title, role: .destructive) {
+                    if social.deleteMessage(removal.id, in: username, forEveryone: removal.everyone) {
+                        if replyID == removal.id { replyID = nil; replyTo = nil }
+                    } else { actionFailed = true }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { removal in
+                Text(removal.everyone ? "This also removes the linked copy from the other local inbox." : "Only your copy will be removed.")
+            }
+            .alert("Could not save the change", isPresented: $actionFailed) { Button("OK") {} }
             .onChange(of: panel) { _, value in if value != nil { typing = false; KeyboardDismissal.dismiss() } }
             .onDisappear { typing = false; KeyboardDismissal.dismiss() }
 
@@ -188,18 +222,43 @@ struct ChatScreen: View {
             }
     }
 
+    private func showActions(for message: PreviewMessage) {
+        typing = false
+        KeyboardDismissal.dismiss()
+        let original = social.messages(for: username).first { $0.id == message.id }
+        let editable = original?.sharedContent == nil || message.sharedContent != nil
+        let value = MessageSelection(message: message, centerY: messageFrames.rects[message.id]?.midY, editable: editable)
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { selection = value }
+    }
+
+    private func perform(_ action: MessageAction, on message: PreviewMessage) {
+        selection = nil
+        switch action {
+        case .dismiss: break
+        case .reply: beginReply(message)
+        case .copy: UIPasteboard.general.string = message.text
+        case .edit: editing = message
+        case .time: retiming = message
+        case .delete(let everyone): deleting = MessageRemoval(id: message.id, everyone: everyone)
+        case .reaction(let emoji):
+            if !social.react(emoji, to: message.id, in: username) { actionFailed = true }
+        }
+    }
+
     // The hidden navigation bar can disable the system edge recognizer.
     // Observe the entire thread once, excluding the editable composer.
     private var conversationSwipe: some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($backTravel) { value, distance, _ in
-                guard ChatSwipe.isHorizontal(value.translation) else { return }
+                guard ChatSwipe.isHorizontal(value.translation),
+                      distance > 0 || !messageFrames.contains(value.startLocation) else { return }
                 let allowance: CGFloat = value.startLocation.x <= ChatSwipe.edge ? 0 : 64
                 distance = max(0, value.translation.width - allowance)
             }
             .onChanged { _ in followKeyboard = false }
             .onEnded { value in
-                guard ChatSwipe.goesBack(value), panel == nil, mediaPreview == nil,
+                guard ChatSwipe.goesBack(value, onMessage: messageFrames.contains(value.startLocation)),
+                      selection == nil, retiming == nil, panel == nil, mediaPreview == nil,
                       editing == nil, selectedNote == nil, deleting == nil else { return }
                 typing = false
                 dismiss()
@@ -241,7 +300,7 @@ struct ChatScreen: View {
         }.frame(maxWidth: .infinity).padding(.top, 20).padding(.bottom, 24)
     }
     private func needsDate(_ index: Int, in messages: [PreviewMessage]) -> Bool {
-        index == 0 || messages[index].date.timeIntervalSince(messages[index - 1].date) > 20 * 60
+        index == 0 || ConversationTimestamp.startsGroup(messages[index].date, after: messages[index - 1].date)
     }
     private func timestamp(_ date: Date) -> some View {
         Text(ConversationTimestamp.label(for: date))
@@ -300,14 +359,13 @@ struct ChatScreen: View {
                     }
                     .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.25), value: message.reaction)
                     .modifier(SwipeToReply(outgoing: message.outgoing) { beginReply(message) })
-                    .contextMenu {
-                        Button("Reply", systemImage: "arrowshape.turn.up.left") { beginReply(message) }
-                        if message.canEdit {
-                            Button("Edit", systemImage: "pencil") { typing = false; editing = message }
-                        }
-                        Button("Delete", systemImage: "trash", role: .destructive) { typing = false; deleting = message.id }
-                        ForEach(["❤️", "😂", "😢", "🔥"], id: \.self) { emoji in
-                            Button(emoji) { social.react(emoji, to: message.id, in: username) }
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.38, maximumDistance: 12)
+                        .onEnded { _ in showActions(for: message) })
+                    .accessibilityAction(named: "Message actions") { showActions(for: message) }
+                    .background {
+                        GeometryReader { bounds in
+                            Color.clear.preference(key: MessageFrameKey.self, value: [message.id: bounds.frame(in: .global)])
                         }
                     }
             }.padding(.bottom, message.reaction == nil ? 0 : 14)
@@ -318,7 +376,7 @@ struct ChatScreen: View {
         if let type = message.attachment {
             let shared = message.sharedContent ?? .sample(index: index)
             if type == "image" || type == "video" {
-                Button { typing = false; mediaPreview = index } label: {
+                Button { if selection == nil { typing = false; mediaPreview = index } } label: {
                     MediaThumbnail(content: ConversationMediaItem(message: message, originalIndex: index).content)
                         .frame(width: min(180, max(130, availableWidth - 160)), height: type == "video" ? 260 : 200)
                         .clipShape(RoundedRectangle(cornerRadius: 15))
@@ -326,7 +384,7 @@ struct ChatScreen: View {
                 }.buttonStyle(.plain)
             } else {
                 SharedChatCard(type: type, content: shared, outgoing: message.outgoing, maximumWidth: max(125, availableWidth - 120), theme: theme,
-                    openMedia: { typing = false; KeyboardDismissal.dismiss(); mediaPreview = index },
+                    openMedia: { if selection == nil { typing = false; KeyboardDismissal.dismiss(); mediaPreview = index } },
                     remix: { panel = "Remix" })
             }
         } else {
@@ -337,7 +395,6 @@ struct ChatScreen: View {
                     bottomLeadingRadius: !message.outgoing && nextSame ? 5 : 22,
                     bottomTrailingRadius: message.outgoing && nextSame ? 5 : 22,
                     topTrailingRadius: message.outgoing && previousSame ? 5 : 22))
-                .textSelection(.enabled)
         }
     }
     private var attachmentPicker: some View {
@@ -652,9 +709,19 @@ struct EditChatMessageSheet: View {
     let message: PreviewMessage
     @EnvironmentObject private var social: PreviewSocialStore
     @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
+    let saved: (String) -> Void
+    @State private var text: String
     @State private var media: StudioMedia?
     @State private var picker = false
+    @State private var failed = false
+
+    init(username: String, message: PreviewMessage, saved: @escaping (String) -> Void) {
+        self.username = username
+        self.message = message
+        self.saved = saved
+        _text = State(initialValue: message.text)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -662,10 +729,24 @@ struct EditChatMessageSheet: View {
                 if message.attachment != nil {
                     Button(media?.title ?? "Replace Media") { picker = true }
                 }
-            }.navigationTitle("Edit Message").onAppear { text = message.text }.toolbar {
+            }
+            .navigationTitle(message.outgoing ? "Edit your message" : "Edit sender’s message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { social.updateMessage(message.id, in: username, text: text, media: media); dismiss() }.disabled(message.attachment == nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-            }.sheet(isPresented: $picker) { StudioMediaPicker { media = $0 } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        guard social.updateMessage(message.id, in: username, text: text, media: media) else {
+                            failed = true
+                            return
+                        }
+                        saved(text)
+                        dismiss()
+                    }.disabled(message.attachment == nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .alert("Could not save the message", isPresented: $failed) { Button("OK") {} }
+            .sheet(isPresented: $picker) { StudioMediaPicker { media = $0 } }
         }.preferredColorScheme(.dark)
     }
 }
@@ -702,18 +783,27 @@ private struct QuotedChatMessage: View {
                 .background(Color(white: 0.088)).clipShape(RoundedRectangle(cornerRadius: 12))
                 .compositingGroup().opacity(0.5)
         } else {
-            Text(quote).font(.system(size: 14)).foregroundStyle(Palette.muted).lineLimit(3)
+            Text(verbatim: source?.text ?? quote).font(.system(size: 14)).foregroundStyle(Palette.muted).lineLimit(3)
                 .padding(11).background(Palette.surface.opacity(0.62), in: RoundedRectangle(cornerRadius: 15))
         }
     }
 }
 
-private enum ConversationTimestamp {
+enum ConversationTimestamp {
+    static func startsGroup(_ date: Date, after previous: Date) -> Bool {
+        !Calendar.current.isDate(date, inSameDayAs: previous) || date.timeIntervalSince(previous) >= 20 * 60
+    }
+
+    static func time(_ date: Date) -> String {
+        date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "en_US_POSIX")))
+            .replacingOccurrences(of: "\u{202F}", with: " ").uppercased()
+    }
+
     static func label(for date: Date, now: Date = .now) -> String {
         let calendar = Calendar.current
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
         let locale = Locale(identifier: "en_US")
-        let time = date.formatted(.dateTime.hour().minute().locale(locale)).uppercased()
+        let time = Self.time(date)
         if days == 0 { return time }
         if days == 1 { return "YESTERDAY " + time }
         if (2...6).contains(days) { return date.formatted(.dateTime.weekday(.abbreviated).locale(locale)).uppercased() + " " + time }
@@ -724,6 +814,21 @@ private enum ConversationTimestamp {
     }
 }
 
+// These are hit-test data, not view state. Scrolling should not rebuild the chat.
+private final class MessageFrames {
+    var rects = [UUID: CGRect]()
+    func contains(_ point: CGPoint) -> Bool {
+        point.x > ChatSwipe.edge && rects.values.contains { $0.insetBy(dx: -6, dy: -4).contains(point) }
+    }
+}
+
+private struct MessageFrameKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 private enum ChatSwipe {
     static let edge: CGFloat = 32
 
@@ -731,10 +836,11 @@ private enum ChatSwipe {
         delta.width > abs(delta.height) * 1.55
     }
 
-    static func goesBack(_ value: DragGesture.Value) -> Bool {
+    static func goesBack(_ value: DragGesture.Value, onMessage: Bool) -> Bool {
+        guard !onMessage else { return false }
         let dx = value.translation.width
         guard isHorizontal(value.translation), value.predictedEndTranslation.width >= dx * 0.7 else { return false }
-        // Keep short swipes starting on incoming bubbles available for replies.
+        // The leading edge always navigates. Longer swipes can start in empty space.
         if value.startLocation.x <= edge {
             return dx >= 64 || (dx >= 30 && value.predictedEndTranslation.width > 135)
         }
@@ -763,7 +869,7 @@ private struct SwipeToReply: ViewModifier {
                 }
                 .onEnded { value in
                     let dx = sign * value.translation.width
-                    if value.startLocation.x > ChatSwipe.edge, !ChatSwipe.goesBack(value), dx > 55, dx > abs(value.translation.height) * 1.45 { action() }
+                    if value.startLocation.x > ChatSwipe.edge, dx > 55, dx > abs(value.translation.height) * 1.45 { action() }
                 })
             .accessibilityAction(named: "Reply", action)
     }

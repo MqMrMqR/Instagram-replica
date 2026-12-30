@@ -170,6 +170,7 @@ private struct ReelPage: View {
     @State private var heartCenter: CGPoint?
     private var space: String { "reel-" + String(post.id) }
     @State private var options = false
+    @State private var editWhenClosed: Int?
     @State private var showThought = false
     @ObservedObject private var studio = PreviewStudio.shared
     private var owner: String { accounts.current.username }
@@ -263,7 +264,14 @@ private struct ReelPage: View {
         .onChange(of: autoplay) { _, _ in paused = nil }
         .lightFeedback(trigger: liked).lightFeedback(trigger: saved).lightFeedback(trigger: reposted)
         .sheet(isPresented: $showThought) { RepostThoughtSheet(postID: post.id, owner: owner) }
-        .fullScreenCover(isPresented: $options) { PostOptionsSheet(authorUsername: post.username, postID: post.id) }
+        .fullScreenCover(isPresented: $options, onDismiss: {
+            if let id = editWhenClosed {
+                editWhenClosed = nil
+                router.open(.editPost(id))
+            }
+        }) {
+            PostOptionsSheet(authorUsername: post.username, postID: post.id, editPost: { editWhenClosed = $0.id })
+        }
         .fullScreenCover(isPresented: $sharing) { PreviewShareSheet(post: post) }
     }
 

@@ -27,6 +27,8 @@ struct ChatMediaViewer: View {
     }
     @State private var draft = ""
     @State private var options = false
+    @State private var editWhenClosed: StudioPost?
+    @State private var editing: StudioPost?
     @State private var share = false
     @State private var profile = false
     @State private var addMedia = false
@@ -45,7 +47,7 @@ struct ChatMediaViewer: View {
             GeometryReader { geometry in
                 ZStack(alignment: .bottomLeading) {
                     Color.black
-                    MediaView(content: content, isActive: !share && !options && !profile && !addMedia, isPlaying: playing && comments.post == nil, isMuted: muted, fit: true, seekRequest: seek, onProgress: { progress = $0 })
+                    MediaView(content: content, isActive: !share && !options && editing == nil && !profile && !addMedia, isPlaying: playing && comments.post == nil, isMuted: muted, fit: true, seekRequest: seek, onProgress: { progress = $0 })
                         .doubleTapLike(target: .reel, onSingleTap: { if typing { typing = false } else if case .localVideo = content { playing.toggle() } }) { like(true) }
                     if !playing, case .localVideo = content { Image(systemName: "play.fill").font(.system(size: 44)).frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false) }
                     LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom).allowsHitTesting(false)
@@ -67,7 +69,17 @@ struct ChatMediaViewer: View {
             .accessibilityAction(.escape) { dismiss() }
             .fullWidthComments(comments).environmentObject(comments)
             .fullScreenCover(isPresented: $share) { PreviewShareSheet(post: post) }
-            .fullScreenCover(isPresented: $options) { PostOptionsSheet(authorUsername: post.username, postID: sharedPost?.id) }
+            .fullScreenCover(isPresented: $options, onDismiss: {
+                editing = editWhenClosed
+                editWhenClosed = nil
+            }) {
+                PostOptionsSheet(authorUsername: post.username, postID: sharedPost?.id, editPost: { editWhenClosed = $0 })
+            }
+            .fullScreenCover(item: $editing) { value in
+                NavigationStack {
+                    StudioPostEditor(post: value, username: value.username, onClose: { editing = nil })
+                }
+            }
             .fullScreenCover(isPresented: $profile) { LocalProfileHost(username: post.username) }
             .sheet(isPresented: $addMedia) { StudioMediaPicker { social.sendMedia($0, to: username) } }
             .onDisappear { typing = false; KeyboardDismissal.dismiss() }

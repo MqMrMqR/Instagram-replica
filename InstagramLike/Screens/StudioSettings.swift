@@ -197,6 +197,7 @@ struct StudioPostEditor: View {
     @State private var savedPost = false
     @State private var reordering = false
     @State private var picker = false
+    @State private var importing = false
     @State private var error: String?
     @State private var crop: StudioCropRequest?
     private let onClose: (() -> Void)?
@@ -323,7 +324,18 @@ struct StudioPostEditor: View {
             } message: {
                 Text("\(post.likes) likes · \(social.commentTotal(post.id)) comments · \(post.reposts) reposts · \(post.shares) shares · \(post.saves) saves")
             }
-            .sheet(isPresented: $picker) { StudioMediaPicker(multiple: true) { item in post.mediaIDs.append(item.id) } }
+            // Stay in the editor's stack. A sheet above the full-screen gallery
+            // and options panel can tear down the editor before a pick returns.
+            .navigationDestination(isPresented: $picker) {
+                MediaLibraryBrowser(purpose: .append, busy: $importing) { items in
+                    post.mediaIDs.append(contentsOf: items.map(\.id))
+                    picker = false
+                }
+                .navigationTitle("Media Library")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden(importing)
+                .interactiveDismissDisabled(importing)
+            }
             .sheet(isPresented: $reordering) { ReorderPostMedia(mediaIDs: $post.mediaIDs) }
             .fullScreenCover(item: $crop) { request in
                 StudioImageCropper(request: request) { item, ratio in
