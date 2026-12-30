@@ -2,7 +2,7 @@ import SwiftUI
 import Combine
 
 enum PreviewRoute: Hashable {
-    case chat(String), chatDetails(String), connections(Int), profile(String), accountConnections(String, Int), localPost(Int), activity, editProfile
+    case chat(String), chatDetails(String), connections(Int), profile(String), accountConnections(String, Int), localPost(Int), activity, editProfile, editPost(Int)
 }
 @MainActor final class PreviewRouter: ObservableObject {
     @Published var path: [PreviewRoute] = []
@@ -71,7 +71,6 @@ struct PreviewMessage: Identifiable, Codable {
     var replyID: UUID?
     // Only new messages explicitly linked on delivery may cross inboxes.
     var linked: Bool?
-    var canEdit: Bool { outgoing || linked != true }
     var readAt: Date?
     var reaction: String?
     var attachment: String?
@@ -311,6 +310,7 @@ enum ChatScrollMetrics {
         guard !value.isEmpty else { return false }
         var list = messages(for: username)
         let original = replyID.flatMap { id in list.first { $0.id == id } }
+        guard replyID == nil || original != nil else { return false }
         list.append(PreviewMessage(text: value, outgoing: !isIncoming(username), replyTo: replyTo, replyID: original?.id))
         return storeNewMessages(list, username: username)
     }
@@ -373,8 +373,14 @@ enum ChatScrollMetrics {
                 message.replyTo = nil
             }
             other.conversations[owner, default: []].append(message)
+            if let previous = other.conversations[owner]?.dropLast().last, previous.date > message.date {
+                other.conversations[owner]?.sort { $0.date < $1.date }
+            }
             other.inbox[owner, default: ConversationState()].deleted = false
             other.inbox[owner]?.unread = true
+        }
+        if let previous = mine.dropLast().last, previous.date > message.date {
+            mine.sort { $0.date < $1.date }
         }
         return commitThread(mine, peer: username, settings: settings, other: message.linked == true ? other : nil)
     }
@@ -392,22 +398,27 @@ enum ChatScrollMetrics {
         return true
     }
 
-    private func updateThread(_ list: [PreviewMessage], index: Int, peer: String) {
-        let item = list[index]
+    // Apply the same operation to the existing linked copy only. Never replace
+    // a whole message: direction, read status and visible quotes belong to each inbox.
+    private func changeMessage(_ id: UUID, in peer: String, both: Bool = true,
+                               _ change: (inout [PreviewMessage], Int) -> Void) -> Bool {
+        var mine = messages(for: peer)
+        guard let index = mine.firstIndex(where: { $0.id == id }) else { return false }
         var other: SavedInbox?
-        if item.linked == true, canLink(peer), var target = savedInboxes[peer],
-           let i = target.conversations[owner]?.firstIndex(where: { $0.id == item.id && $0.linked == true }) {
-            // Preserve each side's direction, quote visibility and receipt.
-            target.conversations[owner]?[i].reaction = item.reaction
-            if item.outgoing {
-                target.conversations[owner]?[i].text = item.text
-                target.conversations[owner]?[i].editedAt = item.editedAt
-                target.conversations[owner]?[i].attachment = item.attachment
-                target.conversations[owner]?[i].sharedContent = item.sharedContent
+        if both, mine[index].linked == true, canLink(peer), var target = savedInboxes[peer],
+           var theirs = target.conversations[owner],
+           let i = theirs.firstIndex(where: { $0.id == id && $0.linked == true }) {
+            let wasUnread = !theirs[i].outgoing && theirs[i].readAt == nil
+            let count = theirs.count
+            change(&theirs, i)
+            if wasUnread, theirs.count < count, !theirs.contains(where: { !$0.outgoing && $0.readAt == nil }) {
+                target.inbox[owner]?.unread = false
             }
+            target.conversations[owner] = theirs
             other = target
         }
-        commitThread(list, peer: peer, settings: chatSettings(peer), other: other)
+        change(&mine, index)
+        return commitThread(mine, peer: peer, settings: chatSettings(peer), other: other)
     }
     // Switching accounts to read badge counts would also change the active draft.
     func unreadChatCount(for username: String) -> Int {
@@ -552,11 +563,11 @@ enum ChatScrollMetrics {
         loadInbox(savedInboxes[owner] ?? SavedInbox())
     }
 
-    func react(_ emoji: String, to messageID: UUID, in username: String) {
-        var list = messages(for: username)
-        guard let index = list.firstIndex(where: { $0.id == messageID }) else { return }
-        list[index].reaction = list[index].reaction == emoji ? nil : emoji
-        updateThread(list, index: index, peer: username)
+    @discardableResult func react(_ emoji: String, to messageID: UUID, in username: String) -> Bool {
+        let current = messages(for: username).first { $0.id == messageID }?.reaction
+        return changeMessage(messageID, in: username) { list, index in
+            list[index].reaction = current == emoji ? nil : emoji
+        }
     }
     func commentTotal(_ post: Int, configured: Int? = nil) -> Int {
         if let value = studio.post(post) {
@@ -611,21 +622,47 @@ enum ChatScrollMetrics {
         guard let index = values.firstIndex(where: { $0.id == id }) else { return }
         values[index].pinned = pinned; replaceComments(values, post: post)
     }
-    func updateMessage(_ id: UUID, in username: String, text: String, media: StudioMedia? = nil) {
-        var list = messages(for: username)
-        guard let index = list.firstIndex(where: { $0.id == id }), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || media != nil || list[index].attachment != nil else { return }
-        guard list[index].canEdit else { return }
-        list[index].text = text; list[index].editedAt = Date()
-        if list[index].sharedContent != nil { list[index].sharedContent?.caption = text }
-        if let media {
-            list[index].sharedContent?.mediaID = media.id
-            if list[index].sharedContent == nil { list[index].sharedContent = SharedChatContent(authorUsername: username, mediaIndex: 0, caption: "", mediaID: media.id) }
-            if ["image", "video"].contains(list[index].attachment ?? "") { list[index].attachment = media.kind == "video" ? "video" : "image" }
+    @discardableResult func updateMessage(_ id: UUID, in username: String, text: String, media: StudioMedia? = nil) -> Bool {
+        guard let original = messages(for: username).first(where: { $0.id == id }),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || original.attachment != nil,
+              original.sharedContent == nil || displayMessage(original).sharedContent != nil else { return false }
+        guard text != original.text || media != nil else { return true }
+        let editedAt = Date()
+        let author = original.outgoing ? owner : username
+        return changeMessage(id, in: username) { list, index in
+            list[index].text = text
+            list[index].editedAt = editedAt
+            list[index].sharedContent?.caption = text
+            if let media {
+                if list[index].sharedContent == nil {
+                    list[index].sharedContent = SharedChatContent(authorUsername: author, mediaIndex: 0, caption: text)
+                }
+                list[index].sharedContent?.mediaID = media.id
+                if ["image", "video"].contains(list[index].attachment ?? "") {
+                    list[index].attachment = media.kind == "video" ? "video" : "image"
+                }
+            }
+            for i in list.indices where list[i].replyID == id {
+                list[i].replyTo = text
+            }
         }
-        updateThread(list, index: index, peer: username)
     }
-    func deleteMessage(_ id: UUID, in username: String) {
-        var list = messages(for: username); list.removeAll { $0.id == id }; conversations[username] = list; persist()
+
+    @discardableResult func setMessageDate(_ id: UUID, in username: String, to date: Date) -> Bool {
+        changeMessage(id, in: username) { list, index in
+            list[index].date = date
+            list.sort { $0.date < $1.date }
+        }
+    }
+
+    @discardableResult func deleteMessage(_ id: UUID, in username: String, forEveryone: Bool = false) -> Bool {
+        changeMessage(id, in: username, both: forEveryone) { list, index in
+            list.remove(at: index)
+            for i in list.indices where list[i].replyID == id {
+                list[i].replyID = nil
+                list[i].replyTo = "Message unavailable"
+            }
+        }
     }
     func resetMessages() { conversations = [:]; incomingMode = [:]; inbox = [:]; messagesReset = true; persist() }
     func resetFeedComments() { comments = [:]; persist() }
